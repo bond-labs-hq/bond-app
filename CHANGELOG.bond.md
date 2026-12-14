@@ -1,5 +1,13 @@
 # Bond changelog
 
+## [1.3.4] - 2026-12-11
+
+### New
+- **A run whose agent terminal closed offers to relaunch it, not to answer.** When a run was still waiting but its agent's terminal was gone — a Dockerless agent that ended, or the machine rebooted — the Agents panel and the run's space offered to answer a terminal that no longer existed. They now offer to relaunch it: the new agent starts where the old one was and picks the work up from the handoff (#26).
+
+### Fixed
+- Updated `ecdsa` and `p521` past RUSTSEC-2026-0662 (#26).
+
 ## [1.3.3] - 2026-12-09
 
 ### Fixed
