@@ -263,7 +263,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
 
   it('herdr-app check passes for every bond-* mod', { skip: !hasHerdrApp() && 'herdr-app not installed' }, () => {
     const mods = fs.readdirSync(modsDir).filter((n) => n.startsWith('bond-'));
-    assert.deepStrictEqual(mods.sort(), ['bond-agents', 'bond-board', 'bond-pane', 'bond-settings', 'bond-status', 'bond-tabs', 'bond-titlebar']);
+    assert.deepStrictEqual(mods.sort(), ['bond-agents', 'bond-board', 'bond-pane', 'bond-settings', 'bond-status', 'bond-supervisor', 'bond-tabs', 'bond-titlebar']);
     for (const m of mods) {
       const out = check(path.join(modsDir, m));
       assert.match(out, /check passed/);
@@ -1530,9 +1530,9 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
 
   it('api.js, config.js and brand.js are the same in every bond-* mod (mods cannot share a folder)', () => {
     for (const [f, mods] of [
-      ['api.js', ['bond-agents', 'bond-board', 'bond-settings', 'bond-status']],
-      ['config.js', ['bond-agents', 'bond-board', 'bond-settings', 'bond-status']],
-      ['brand.js', ['bond-agents', 'bond-board', 'bond-settings', 'bond-status', 'bond-tabs', 'bond-titlebar']],
+      ['api.js', ['bond-agents', 'bond-board', 'bond-settings', 'bond-status', 'bond-supervisor']],
+      ['config.js', ['bond-agents', 'bond-board', 'bond-settings', 'bond-status', 'bond-supervisor']],
+      ['brand.js', ['bond-agents', 'bond-board', 'bond-settings', 'bond-status', 'bond-supervisor', 'bond-tabs', 'bond-titlebar']],
     ] as const) {
       const a = fs.readFileSync(path.join(modsDir, mods[0], f), 'utf8');
       for (const m of mods.slice(1)) {
