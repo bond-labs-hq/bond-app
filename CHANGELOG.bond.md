@@ -1,5 +1,10 @@
 # Bond changelog
 
+## [1.4.0] - 2026-12-21
+
+### New
+- **Supervisor mode.** A «Supervisor» button next to «Agentes» opens a persistent agent that supervises the ticket factory: hc session state, a proposal queue with approve/reject (destructive actions only ever through explicit approval), history, a Factoría section with the vigilia digest and a report viewer, and settings (agent, pi-only model, YOLO behind an explicit confirmation, vigilia interval and cap). New tickets carry a «Supervisable» check, ticked by default. You can converse with the supervisor from the central console; its sidebar shows the factory's decisions and state and each run's wait, and Dockerless delegates open in the ticket's space (#30).
+
 ## [1.3.4] - 2026-12-11
 
 ### New
