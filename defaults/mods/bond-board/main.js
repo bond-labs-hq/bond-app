@@ -18,7 +18,7 @@
 // Props: none (the board), or { view: "launch" | "cancel" | "deliver" | "nudge" | "approve"
 // | "create" | "pick", ... } when this mod is opened as a dialog or popup by the board.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, ScrollHandle } from "gpui-base";
 import { run, spaces, panes, props, theme, openOverlay, closeOverlay, notify, shared, setShared, exec, home, t as tr } from "herdr";
 import { api, hcGet, apiUrl } from "./api.js";
 import { CONFIG } from "./config.js";
@@ -154,6 +154,7 @@ export default class BondBoard extends View {
     }
     if (this.view === "nudge") {
       this.message = TextareaState.new({ placeholder: tr("bond-board.nudge.placeholder") });
+      this.message.set_auto_grow(5, 8);
       return;
     }
     if (this.view === "pick") return;
@@ -168,7 +169,7 @@ export default class BondBoard extends View {
     if (this.view === "create-dockerless") {
       this.fields = { title: InputState.new(), hostPath: InputState.new() };
       this.story = TextareaState.new({ placeholder: tr("bond-board.create.story.placeholder") });
-      this.story.set_rows(4);
+      this.story.set_auto_grow(5, 9);
       this.agent = "pi";
       this.fields.title.focus();
       return;
@@ -177,6 +178,7 @@ export default class BondBoard extends View {
       this.mode = "repo";
       this.agent = "pi";
       this.team_engine = "hc";
+      this.createScroll = ScrollHandle.new();
       this.errors = {};
       this.setup = null;
       this.selectedModel = null; // null = '(por defecto)'
@@ -201,6 +203,14 @@ export default class BondBoard extends View {
         memory: InputState.new({ value: "", placeholder: tr("bond-board.create.memory.placeholder") }),
         loopMax: InputState.new({ value: "10", placeholder: tr("bond-board.create.loop_max.placeholder") }),
       };
+      for (const [field, key] of [["title", "title"], ["base", "base"], ["loopMax", "loop"],
+        ["timeout", "timeout"], ["memory", "memory_gib"], ["budget", "budget"]]) {
+        this.fields[field].on("change", (_event, cx) => {
+          if (!this.errors[key]) return;
+          delete this.errors[key];
+          cx.notify();
+        });
+      }
       // LOOP P1: «Modo loop» (hub only): off; iterations from Ajustes, or «sin límite».
       this.loop = false;
       this.loopUnlimited = false;
@@ -311,7 +321,7 @@ export default class BondBoard extends View {
       this.prChoosing = true;
       this.choosing = true; // la lista de issues abierta (al elegir una se pliega)
       this.story = TextareaState.new({ placeholder: tr("bond-board.create.story.placeholder") });
-      this.story.set_rows(4);
+      this.story.set_auto_grow(5, 9);
       this.repoSel = null; // { url, label, host, base? } del bloque Dónde
       this.repoChoosing = true;
       this.repoFilter = "todos"; // todos | recientes | github | azure
@@ -698,10 +708,32 @@ export default class BondBoard extends View {
     this.errors = check.errors;
     this.error = null;
     if (!check.ok) {
+      this.revealCreateError();
       cx.notify();
       return;
     }
     this.saveTicket(check.body, cx);
+  }
+
+  firstCreateError() {
+    return ["title", "source_pr_url", "issue", "repo", "repos", "hub", "base", "agent",
+      "model", "loop", "timeout", "memory_gib", "budget", "verify"].find((key) => this.errors?.[key]);
+  }
+
+  revealCreateError() {
+    const key = this.firstCreateError();
+    const advanced = ["loop", "timeout", "memory_gib", "budget"].includes(key);
+    const field = {
+      source_pr_url: this.prQuery, issue: this.source === "jira" ? this.jiraQuery : this.issueQuery,
+      repo: this.repoQuery, memory_gib: this.fields.memory,
+      loop: this.loopUnlimited ? null : this.fields.loopMax,
+    };
+    if (advanced) this.optionsOpen = true;
+    if (key === "repo") this.repoChoosing = true;
+    const block = advanced ? 4 : ["agent", "model"].includes(key) ? 3
+      : ["repo", "repos", "hub", "base"].includes(key) ? 2 : 1;
+    this.createScroll?.scroll_to_item(block);
+    (Object.hasOwn(field, key) ? field[key] : this.fields[key])?.focus?.();
   }
 
   saveTicket(body, cx) {
@@ -2153,18 +2185,30 @@ export default class BondBoard extends View {
     this.fields.hub.set_value(hub ? url : "");
   }
 
+  // Populate values that still match the last source. Each field can be edited
+  // independently, including erasing a previously inserted description.
+  fillSourceDraft(title, story) {
+    const previous = this.sourceDraft ?? { title: "", story: "" };
+    const next = { ...previous };
+    for (const [key, state, value] of [["title", this.fields.title, title], ["story", this.story, story]]) {
+      if (state.value() !== previous[key]) continue;
+      if (state.value() !== value) state.set_value(value);
+      next[key] = value;
+    }
+    this.sourceDraft = next;
+  }
+
   pickIssue(it, cx) {
     this.pickedIssue = it;
     this.issuePanel = null;
     this.fields.issue.set_value(it.url ?? "");
     const title = it.title || it.summary || "";
-    if (title) this.fields.title.set_value(title); // D4: automático y editable
     const desc = it.description || it.body || "";
     if (it.key) {
       this.pickedIssue.body = title + (desc ? `\n\n${desc}` : "");
     }
     // Qué: the story box gets the issue's text (editable); the list folds to this issue.
-    this.story.set_value(String(this.pickedIssue.body ?? desc ?? ""));
+    this.fillSourceDraft(title, String(this.pickedIssue.body ?? desc ?? ""));
     this.choosing = false;
     // Dónde: a GitHub issue only preloads its repo, and only when none is chosen yet.
     if (it.owner && it.repo && !this.repoSel) {
@@ -2386,6 +2430,8 @@ export default class BondBoard extends View {
   resolvePr(url, cx) {
     const target = String(url ?? "").trim();
     if (!target) return;
+    const request = {};
+    this.prResolveRequest = request;
     this.prResolving = true;
     this.prResolvingUrl = target;
     this.prResolveError = null;
@@ -2393,6 +2439,7 @@ export default class BondBoard extends View {
     cx.spawn(async (cx) => {
       try {
         const info = await resolvePullRequest(api, target);
+        if (this.prResolveRequest !== request) return;
         if (info?.is_fork || (info?.state && info.state !== "open")) {
           const reason = info.is_fork
             ? tr("bond-board.pr.fork")
@@ -2406,13 +2453,14 @@ export default class BondBoard extends View {
             : (Array.isArray(info.hubs) && info.hubs.length > 0 ? (info.hub?.url ?? info.hubs[0].url) : "");
           this.prChoosing = false;
           this.prResolveError = null;
-          this.fields.title.set_value(info.title || info.head || "");
-          this.story.set_value(String(info.body ?? ""));
+          this.fillSourceDraft(info.title || info.head || "", String(info.body ?? ""));
           this.errors = {};
         }
       } catch (e) {
+        if (this.prResolveRequest !== request) return;
         this.prResolveError = formatSourceError(e);
       }
+      this.prResolveRequest = null;
       this.prResolving = false;
       this.prResolvingUrl = null;
       cx.notify();
@@ -2555,7 +2603,7 @@ export default class BondBoard extends View {
             .child(tr("bond-board.create.pr.none"))))
           .children(list.slice(0, 40).map((pr) => this.createPrRow(pr))));
       }
-      rows.push(h_flex().gap(10).items_start()
+      rows.unshift(h_flex().gap(10).items_start()
         .child(v_flex().flex_1().gap(3).child(div().text_size(UI.text.small).font_medium().text_color(t.muted).child(tr("bond-board.create.title")))
           .child(Input.new(this.fields.title).h(30).px(9).rounded(UI.radius).border_1().border_color(e.title ? t.blocked : t.input).bg(t.background).text_size(12.5))
           .when(Boolean(e.title), (el) => el.child(div().text_size(UI.text.small).text_color(t.blocked).child(e.title)))));
@@ -2566,7 +2614,7 @@ export default class BondBoard extends View {
         .child(h_flex().items_center()
           .child(div().flex_1().text_size(UI.text.small).font_medium().text_color(t.muted).child(tr("bond-board.create.story")))
           .child(div().text_size(UI.text.small).text_color(t.dim).child(storyHint)))
-        .child(Textarea.new(this.story).h(80).p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12)));
+        .child(Textarea.new(this.story).flex_none().w_full().p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12)));
       return this.createBlock(1, tr("bond-board.create.what"), tr("bond-board.create.what.hint_pr"), rows, e.source_pr_url);
     }
 
@@ -2613,7 +2661,7 @@ export default class BondBoard extends View {
           .children(list.slice(0, 40).map((it) => this.createIssueRow(it))));
       }
     }
-    rows.push(h_flex().gap(10).items_start()
+    rows.unshift(h_flex().gap(10).items_start()
       .child(v_flex().flex_1().gap(3).child(div().text_size(UI.text.small).font_medium().text_color(t.muted).child(tr("bond-board.create.title")))
         .child(Input.new(this.fields.title).h(30).px(9).rounded(UI.radius).border_1().border_color(e.title ? t.blocked : t.input).bg(t.background).text_size(12.5))
         .when(Boolean(e.title), (el) => el.child(div().text_size(UI.text.small).text_color(t.blocked).child(e.title)))));
@@ -2621,7 +2669,7 @@ export default class BondBoard extends View {
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(UI.text.small).font_medium().text_color(t.muted).child(tr("bond-board.create.story")))
         .child(div().text_size(UI.text.small).text_color(t.dim).child(this.pickedIssue ? (this.pickedIssue.key || this.pickedIssue.number ? tr("bond-board.create.story.from", { issue: this.pickedIssue.key ?? `#${this.pickedIssue.number}` }) : tr("bond-board.create.story.from_issue")) : tr("bond-board.create.story.by_hand"))))
-      .child(Textarea.new(this.story).h(80).p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12)));
+      .child(Textarea.new(this.story).flex_none().w_full().p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12)));
     return this.createBlock(1, tr("bond-board.create.what"), tr("bond-board.create.what.hint"), rows, e.issue);
   }
 
@@ -2778,15 +2826,15 @@ export default class BondBoard extends View {
         .when(onHost, (el) => el.child(div().id("ticket-host-off").pl(2).text_size(UI.text.tiny).font_family(UI.fontSans).text_color(t.dim)
           .child(tr("bond-board.create.host.not_applicable"))))
         .child(this.loopAvailable() ? this.loopRow(e.loop) : this.loopRowDisabled())
-        .child(h_flex().gap(10)
-          .child(div().w(110).child(this.field(tr("bond-board.create.timeout"), Input.new(this.fields.timeout).h(30).px(9).rounded(UI.radius).border_1().border_color(e.timeout ? t.blocked : t.input).bg(t.background).text_size(12.5), e.timeout)))
-          .when(!onHost, (el) => el.child(div().w(110).child(this.field(tr("bond-board.create.memory"), Input.new(this.fields.memory).h(30).px(9).rounded(UI.radius).border_1().border_color(e.memory_gib ? t.blocked : t.input).bg(t.background).text_size(12.5), e.memory_gib))))
+        .child(h_flex().gap(10).flex_wrap()
+          .child(div().w(135).child(this.field(tr("bond-board.create.timeout"), Input.new(this.fields.timeout).h(30).px(9).rounded(UI.radius).border_1().border_color(e.timeout ? t.blocked : t.input).bg(t.background).text_size(12.5), e.timeout)))
+          .when(!onHost, (el) => el.child(div().w(210).child(this.field(tr("bond-board.create.memory"), Input.new(this.fields.memory).h(30).px(9).rounded(UI.radius).border_1().border_color(e.memory_gib ? t.blocked : t.input).bg(t.background).text_size(12.5), e.memory_gib))))
           .when(CONFIG.costs, (el) => el.child(div().w(110).child(this.field(tr("bond-board.create.budget"), Input.new(this.fields.budget).h(30).px(9).rounded(UI.radius).border_1().border_color(e.budget ? t.blocked : t.input).bg(t.background).text_size(12.5), e.budget)))))
         .when(this.mode !== "repo" || Boolean(this.createKind === "pr" && (this.pickedPr?.is_hub || this.pickedPrHub)), (el) => el.child(this.field(tr("bond-board.create.team_engine"), h_flex().gap(6).flex_wrap()
           .children(TEAM_ENGINES.map((en) => this.choice(`engine-${en.id}`, tr(`bond-board.create.team_engine.${en.id}`), this.team_engine === en.id, () => { this.team_engine = en.id; }))), null)));
       rows.push(box);
     }
-    return this.createBlock(3, tr("bond-board.create.who"), null, rows, e.agent || (!this.optionsOpen ? e.timeout || e.budget || e.loop : null));
+    return this.createBlock(3, tr("bond-board.create.who"), null, rows, e.agent || (!this.optionsOpen ? e.timeout || e.memory_gib || e.budget || e.loop : null));
   }
 
   createSummary() {
@@ -2841,7 +2889,7 @@ export default class BondBoard extends View {
     return this.renderDialog(tr("bond-board.dockerless.title"), [
       this.field(tr("bond-board.create.title"), input(this.fields.title)),
       this.field(tr("bond-board.dockerless.path"), input(this.fields.hostPath)),
-      this.field(tr("bond-board.create.story"), Textarea.new(this.story).h(80).p(8).rounded(UI.radius)
+      this.field(tr("bond-board.create.story"), Textarea.new(this.story).flex_none().w_full().p(8).rounded(UI.radius)
         .border_1().border_color(t.input).bg(t.background).text_size(12)),
       this.field(tr("bond-board.dockerless.agent"), h_flex().flex_wrap().gap(6)
         .children(AGENTS.map((agent) => this.choice(`host-agent-${agent}`, agent, agent === this.agent, () => { this.agent = agent; })))),
@@ -2861,15 +2909,19 @@ export default class BondBoard extends View {
   renderCreate(p) {
     const t = theme();
     this.applyKindDefaults();
+    const error = this.error || this.errors?.[this.firstCreateError()];
     return v_flex().id("bond-dialog").track_focus(this.handle).on_key_down((ev, cx) => this.key(ev, cx))
-      .size_full().bg(t.popover).rounded(UI.radiusLg).border_1().border_color(t.border).text_color(t.foreground).font_family("JetBrains Mono")
+      .size_full().min_h(0).bg(t.popover).rounded(UI.radiusLg).border_1().border_color(t.border).text_color(t.foreground).font_family("JetBrains Mono")
       .child(h_flex().h(46).flex_none().px(16).items_center().border_b_1().border_color(t.border)
         .child(div().flex_1().text_size(UI.text.title + 2).font_family(UI.fontSans).font_semibold().child(tr("bond-board.create.dialog_title")))
         .child(div().text_size(UI.text.small).text_color(t.dim).child("Esc")))
-      .child(v_flex().id("create-body").flex_1().min_h(0).px(16).py(12).gap(10).overflow_y_scrollbar()
+      .child(v_flex().id("create-body").flex_1().min_h(0).px(16).py(12).gap(10).overflow_y_scrollbar().track_scroll(this.createScroll)
         .child(h_flex().id("create-kind").gap(6).items_center()
           .child(this.choice("kind-scratch", tr("bond-board.create.kind.scratch"), this.createKind === "scratch", () => {
             this.createKind = "scratch";
+            this.prResolveRequest = null;
+            this.prResolving = false;
+            this.prResolvingUrl = null;
             this.errors = {};
             this.error = null;
           }))
@@ -2881,10 +2933,12 @@ export default class BondBoard extends View {
               this.searchPrs(cx, "", "");
             }
           })))
-        .child(this.createWhat()).child(this.createWhere()).child(this.createWho()))
+        .child(this.createWhat()).child(this.createWhere()).child(this.createWho())
+        // Reveal the options at the end even when the whole block is taller than the viewport.
+        .child(div().h(0)))
       .child(v_flex().flex_none().gap(8).px(16).py(12).border_t_1().border_color(t.border)
         .child(this.createSummary())
-        .when(Boolean(this.error), (el) => el.child(div().text_size(UI.text.small).text_color(t.blocked).child(this.error)))
+        .when(Boolean(error), (el) => el.child(div().text_size(UI.text.small).text_color(t.blocked).child(error)))
         .child(h_flex().gap(8).items_center()
           .child(div().flex_1().text_size(UI.text.small).text_color(t.dim).child(tr("bond-board.create.footer")))
           .child(this.button("dlg-back", tr("bond-board.dialog.back"), "plain", () => closeOverlay(p.overlay)))
@@ -3235,7 +3289,7 @@ export default class BondBoard extends View {
           : p.hub
             ? tr("bond-board.nudge.note_team")
             : tr("bond-board.nudge.note")),
-        Textarea.new(this.message).h(110).p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5),
+        Textarea.new(this.message).flex_none().w_full().p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5),
       ], [
         this.button("dlg-back", tr("bond-board.dialog.back"), "plain", () => closeOverlay(p.overlay)),
         ...(p.canApprove ? [this.button("dlg-nudge-approve", this.busy ? tr("bond-board.approve.applying") : tr("bond-board.approve.confirm"), "plain", (cx) => this.approve(cx))] : []),

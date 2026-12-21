@@ -831,27 +831,31 @@ export const loopActionPath = (runId, action) => `/runs/${encodeURIComponent(Str
 /** The longest instructions or message the orchestrator takes (LOOP_TEXT_MAX). */
 export const LOOP_TEXT_MAX = 2000;
 
+export function loopText(value) {
+  return String(value ?? "").trim();
+}
+
 /**
  * «Iniciar loop» dialog → the request body, or the error to show. `maxText` is the iterations
  * field; `unlimited` the «sin límite» box.
  */
 export function loopStartBody({ plan, instructions, maxText, unlimited }, tr = keyOnly) {
   // plan "" (or null): the plan is the ticket's story.
-  const text = String(instructions ?? "").trim();
-  if (text.length > LOOP_TEXT_MAX) return { error: tr("bond-agents.loop.error.instructions_long", { max: LOOP_TEXT_MAX, length: text.length }) };
+  const text = loopText(instructions);
+  if (text.length > LOOP_TEXT_MAX) return { field: "text", error: tr("bond-agents.loop.error.instructions_long", { max: LOOP_TEXT_MAX, length: text.length }) };
   let max = null;
   if (!unlimited) {
     max = Number(String(maxText ?? "").trim());
-    if (!Number.isInteger(max) || max < 1 || max > 1000) return { error: tr("bond-agents.loop.error.iterations") };
+    if (!Number.isInteger(max) || max < 1 || max > 1000) return { field: "max", error: tr("bond-agents.loop.error.iterations") };
   }
   return { body: { plan: plan || "", instructions: text, max_iterations: max } };
 }
 
 /** «Mensaje a gru» → the request body, or the error to show. */
 export function loopMessageBody(textIn, tr = keyOnly) {
-  const text = String(textIn ?? "").trim();
-  if (!text) return { error: tr("bond-agents.loop.error.message_empty") };
-  if (text.length > LOOP_TEXT_MAX) return { error: tr("bond-agents.loop.error.message_long", { max: LOOP_TEXT_MAX, length: text.length }) };
+  const text = loopText(textIn);
+  if (!text) return { field: "text", error: tr("bond-agents.loop.error.message_empty") };
+  if (text.length > LOOP_TEXT_MAX) return { field: "text", error: tr("bond-agents.loop.error.message_long", { max: LOOP_TEXT_MAX, length: text.length }) };
   return { body: { text } };
 }
 

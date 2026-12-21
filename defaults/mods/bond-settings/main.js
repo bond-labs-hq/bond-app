@@ -147,7 +147,7 @@ export default class BondSettings extends View {
       this.piUrl = InputState.new({ placeholder: tr("pi.url_placeholder") });
       this.piKey = InputState.new({ placeholder: tr("pi.key_placeholder") });
       this.piModels = TextareaState.new({ placeholder: tr("pi.models_placeholder") });
-      this.piModels.set_rows(4);
+      this.piModels.set_auto_grow(4, 7);
       // W-P4: the model multiselector. The textarea stays the source of truth of the
       // checked ids (criterion 2: only the marked models reach models.json); «Cargar del
       // provider» fills the list through the orchestrator's proxy.
@@ -204,7 +204,7 @@ export default class BondSettings extends View {
       });
       this.provider = InputState.new({ placeholder: tr("cred.provider_placeholder"), value: p.provider ?? "" });
       this.config = TextareaState.new({ placeholder: tr("cred.config_placeholder") });
-      this.config.set_rows(8);
+      this.config.set_auto_grow(6, 10);
       if (this.advanced) this.config.focus();
       else this.piName.focus();
       return;
@@ -2079,7 +2079,7 @@ export default class BondSettings extends View {
       return this.renderDialog(tr("cred.title", { agent: p.agent }), [
         div().text_size(11.5).text_color(t.dim).child(tr("cred.advanced_intro")),
         Input.new(this.provider).h(32).px(10).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5),
-        Textarea.new(this.config).h(150).p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12),
+        Textarea.new(this.config).flex_none().w_full().p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12),
       ], [
         this.button("cred-back", tr("cred.back"), false, () => closeOverlay(p.overlay)),
         this.button("cred-mode", tr("cred.use_form"), false, (cx) => this.toggleMode(cx)),
@@ -2106,7 +2106,7 @@ export default class BondSettings extends View {
       ...(this.piListError
         ? [div().id("pi-list-error").text_size(11).text_color(t.blocked).child(this.piListError),
            label(tr("pi.models_label")),
-           Textarea.new(this.piModels).h(72).p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12)]
+           Textarea.new(this.piModels).flex_none().w_full().p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12)]
         : []),
       ...(this.piModelList
         ? [div().text_size(11).text_color(t.dim)
@@ -2186,7 +2186,7 @@ export default class BondSettings extends View {
       return this.renderDialog(tr("cred.title", { agent: p.agent }), [
         div().text_size(11.5).text_color(t.dim).child(tr("cred.paste_intro")),
         Input.new(this.provider).h(32).px(10).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5),
-        Textarea.new(this.config).h(150).p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12),
+        Textarea.new(this.config).flex_none().w_full().p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12),
       ], [
         this.button("cred-back", tr("cred.back"), false, () => closeOverlay(p.overlay)),
         this.button("cred-save", this.busy ? tr("common.saving") : tr("common.save"), true, (cx) => this.saveCredential(cx)),

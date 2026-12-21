@@ -381,3 +381,55 @@ describe('create handler: manual and PR tickets', () => {
     });
   }
 });
+
+it('opens advanced options, reveals the bottom of the form and focuses invalid memory', () => {
+  const calls: unknown[] = [];
+  const form = loadView('bond-board', { ...board, tr: enT });
+  form.errors = { memory_gib: 'Invalid memory' };
+  form.fields = { memory: { focus: () => calls.push('memory') } };
+  form.createScroll = { scroll_to_item: (index: number) => calls.push(index) };
+  form.revealCreateError();
+  assert.equal(form.optionsOpen, true);
+  assert.deepEqual(calls, [4, 'memory']);
+});
+
+it('keeps edits while resolving a PR and ignores an older response', async () => {
+  const tasks: Promise<void>[] = [];
+  const responses: ((value: unknown) => void)[] = [];
+  const form = loadView('bond-board', {
+    ...board, resolvePullRequest: () => new Promise(resolve => responses.push(resolve)),
+    api() {}, tr: enT,
+  });
+  const control = () => {
+    let value = '';
+    return { value: () => value, set_value: (next: string) => { value = next; } };
+  };
+  form.fields = { title: control() };
+  form.story = control();
+  const cx = { notify() {}, spawn(fn: (ctx: unknown) => Promise<void>) { tasks.push(fn(this)); } };
+  form.resolvePr('https://github.com/o/r/pull/41', cx);
+  form.resolvePr('https://github.com/o/r/pull/42', cx);
+  form.story.set_value('Historia escrita durante la consulta');
+  responses[1]({ number: 42, title: 'PR 42', body: 'Descripción remota' });
+  await tasks[1];
+  responses[0]({ number: 41, title: 'PR anterior', body: 'Descripción anterior' });
+  await tasks[0];
+  assert.equal(form.pickedPr.number, 42);
+  assert.equal(form.fields.title.value(), 'PR 42');
+  assert.equal(form.story.value(), 'Historia escrita durante la consulta');
+});
+
+it('refreshes untouched source text and preserves an explicitly erased description', () => {
+  const form = loadView('bond-board', { ...board, tr: enT });
+  const control = () => {
+    let value = '';
+    return { value: () => value, set_value: (next: string) => { value = next; } };
+  };
+  form.fields = { title: control() };
+  form.story = control();
+  form.fillSourceDraft('First', 'Description');
+  form.story.set_value('');
+  form.fillSourceDraft('Second', 'New description');
+  assert.equal(form.fields.title.value(), 'Second');
+  assert.equal(form.story.value(), '');
+});

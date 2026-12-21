@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import path from 'node:path';
 import fs from 'node:fs';
+import { loadView } from './mod-handlers.ts';
 
 // The mod is plain JS without types: imported by path, as the other mod-model tests do.
 const model: any = await import(path.join(import.meta.dirname, '..', '..', 'defaults', 'mods', 'bond-agents', 'model.js'));
@@ -188,4 +189,43 @@ describe('agent budget cooldown notice', () => {
     assert.strictEqual(boardModel.cooldownNotice('claude', { until: '2026-12-01T07:00:00.000Z' }, now), null);
     assert.strictEqual(agentsModel.cooldownNotice('claude', null, now), null);
   });
+});
+
+it('recounts loop edits and validates the same trimmed text sent to the API', async () => {
+  let onChange!: (e: unknown, cx: unknown) => void;
+  let focused = false;
+  let notifications = 0;
+  let value = '';
+  const requests: unknown[] = [];
+  const tasks: Promise<void>[] = [];
+  const scrolls: number[] = [];
+  const cx = { notify() { notifications++; }, spawn(fn: () => Promise<void>) { tasks.push(fn()); } };
+  const agents = loadView('bond-agents', {
+    ...model, tr: en, props: () => ({}), notify() {}, setShared() {}, closeOverlay() {},
+    TextareaState: { new: () => ({
+      set_auto_grow() {}, value: () => value, focus() { focused = true; },
+      on(event: string, handler: typeof onChange) { assert.equal(event, 'change'); onChange = handler; },
+    }) },
+    InputState: { new: () => ({ on() {} }) },
+    ScrollHandle: { new: () => ({ scroll_to_item(index: number) { scrolls.push(index); } }) },
+    api: async (_route: string, options: { body: unknown }) => { requests.push(options.body); },
+  });
+  agents.initLoopDialog({ view: 'loop-message', runId: 'r' }, cx);
+  for (const n of [0, 1999, 2000, 2001]) {
+    const text = 'x'.repeat(n);
+    value = `  ${text}  `;
+    onChange({}, cx);
+    assert.equal(agents.ld.error, null);
+    assert.equal(model.loopText(value).length, n);
+    const start = model.loopStartBody({ instructions: value, unlimited: true });
+    if (n <= 2000) assert.equal(start.body.instructions, text);
+    else assert.equal(start.field, 'text');
+    agents.submitLoopDialog(cx);
+    await Promise.all(tasks);
+    agents.ld.busy = false;
+  }
+  assert.ok(notifications >= 4);
+  assert.equal(focused, true);
+  assert.deepEqual(scrolls, [1, 1]);
+  assert.deepEqual(requests, [{ text: 'x'.repeat(1999) }, { text: 'x'.repeat(2000) }]);
 });

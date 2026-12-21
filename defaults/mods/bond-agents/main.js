@@ -2,11 +2,11 @@
 // Shows per run what the live table showed: agents, repo, state, commits, files,
 // fetched from GET /api/v1/runs/:id/team-status within the container.
 import { View, div, svg, image } from "gpui-kit";
-import { v_flex, h_flex, TextareaState, Textarea, InputState, Input } from "gpui-base";
+import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, ScrollHandle } from "gpui-base";
 import { theme, run, shared, setShared, panes, spaces, terminals, props, openOverlay, closeOverlay, notify, t as tr } from "herdr";
 import { api } from "./api.js";
 import { UI, stateColor } from "./brand.js";
-import { RELAUNCH_REASONS, relaunchPath, relaunchBody, relaunchNameOf, closedNotShown, closedAttentionName, stuckAgentOf, resumePath, loopStripOf, LOOP_ACTIONS, loopActionPath, loopStartBody, loopMessageBody, LOOP_TEXT_MAX, analysisWarnings, preparingNotice, cooldownNotice, POLL_MS, SELECTED_RUN_KEY, SELECTED_TICKET_KEY, REFRESH_KEY, LIVE_STATES, buildAgentsSections, isAgentTerminal, runAgentAddrs, HIDDEN_KEY, INIT_TAB, INIT_ARGV, agentIcon, isLeaderRow, rowName, rowRole, rowStats, attentionOf, machineOf, runMachine, readHidden, pruneHidden, planTabs, planPanels, panelBuildSteps, initTabToClose, runSpaceOf, strayInitSpaces, isLocalRun, localRunSpaceArgs, localInitTabToClose, LOCAL_SPACES_KEY, readLocalSpaces, rememberLocalSpace, localRunSpacePlan } from "./model.js";
+import { RELAUNCH_REASONS, relaunchPath, relaunchBody, relaunchNameOf, closedNotShown, closedAttentionName, stuckAgentOf, resumePath, loopStripOf, LOOP_ACTIONS, loopActionPath, loopStartBody, loopMessageBody, loopText, LOOP_TEXT_MAX, analysisWarnings, preparingNotice, cooldownNotice, POLL_MS, SELECTED_RUN_KEY, SELECTED_TICKET_KEY, REFRESH_KEY, LIVE_STATES, buildAgentsSections, isAgentTerminal, runAgentAddrs, HIDDEN_KEY, INIT_TAB, INIT_ARGV, agentIcon, isLeaderRow, rowName, rowRole, rowStats, attentionOf, machineOf, runMachine, readHidden, pruneHidden, planTabs, planPanels, panelBuildSteps, initTabToClose, runSpaceOf, strayInitSpaces, isLocalRun, localRunSpaceArgs, localInitTabToClose, LOCAL_SPACES_KEY, readLocalSpaces, rememberLocalSpace, localRunSpacePlan } from "./model.js";
 
 // Per-run view mode, shared: { runId: true } for PANELES (E2: one tab of the run's space
 // split in up to MAX_PANELS agents); absent is PESTAÑAS (one tab per agent). The layout
@@ -709,27 +709,32 @@ export default class BondAgents extends View {
     this.rl = { runId: p.runId, name: p.name, options: null, agent: null, reason, loading: true, busy: false, error: null, generated: "" };
     this.model = InputState.new({ placeholder: tr("bond-agents.relaunch.model_placeholder") });
     this.handoff = TextareaState.new({ placeholder: tr("bond-agents.relaunch.handoff_placeholder") });
-    this.handoff.set_rows(18);
+    this.handoff.set_auto_grow(6, 10);
     this.loadHandoff(cx);
   }
 
   /** Fetches the options and a fresh handoff for the chosen agent and reason. */
   loadHandoff(cx) {
     const rl = this.rl;
+    const request = {};
+    rl.request = request;
+    const draft = this.handoff.value();
     rl.loading = true;
     rl.error = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
         const res = await api(relaunchPath(rl.runId, rl.name, rl.agent, rl.reason));
+        if (rl.request !== request) return;
         rl.options = res;
         if (!rl.agent) {
           const from = (res.agents ?? []).find((a) => a.agent === res.from && a.available);
           rl.agent = from ? from.agent : ((res.agents ?? []).find((a) => a.available)?.agent ?? null);
         }
         rl.generated = String(res.handoff ?? "");
-        this.handoff.set_value(rl.generated);
+        if (this.handoff.value() === draft) this.handoff.set_value(rl.generated);
       } catch (e) {
+        if (rl.request !== request) return;
         rl.error = String(e?.message ?? e);
       }
       rl.loading = false;
@@ -795,7 +800,7 @@ export default class BondAgents extends View {
       .child(h_flex().flex_none().items_center()
         .child(div().flex_1().text_size(UI.text.title + 2).font_semibold().child(tr("bond-agents.relaunch.title", { name: rl.name })))
         .child(div().text_size(UI.text.small).text_color(t.dim).child("Esc")))
-      .child(v_flex().id("rl-body").flex_1().min_h(0).gap(10).pr(4).overflow_y_scrollbar()
+      .child(v_flex().id("rl-body").flex_1().min_h(0).gap(10).pr(12).overflow_y_scrollbar()
       .child(div().text_size(UI.text.small).text_color(t.dim).child(opts
         ? tr("bond-agents.relaunch.now", { agent: opts.from, cwd: opts.cwd })
         : tr("bond-agents.relaunch.loading")))
@@ -820,7 +825,7 @@ export default class BondAgents extends View {
           .child(div().flex_1().child(label(edited ? tr("bond-agents.relaunch.handoff_edited") : tr("bond-agents.relaunch.handoff"))))
           .when(edited, (el) => el.child(mono(div().id("rl-regenerate").text_size(UI.text.tiny).text_color(t.accent).cursor_pointer()
             .on_click((_e, cx) => this.loadHandoff(cx))).child(tr("bond-agents.relaunch.regenerate")))))
-        .child(Textarea.new(this.handoff).h(300).p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(11.5))))
+        .child(Textarea.new(this.handoff).flex_none().w_full().p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(11.5))))
       .when(Boolean(rl.error), (el) => el.child(div().flex_none().text_size(UI.text.small).text_color(t.blocked).child(rl.error)))
       .child(h_flex().flex_none().pt(6).gap(8).justify_end()
         .child(button("rl-cancel", tr("bond-agents.dialog.cancel"), false, !rl.busy, () => closeOverlay(props().overlay)))
@@ -836,8 +841,17 @@ export default class BondAgents extends View {
     this.ldText = TextareaState.new({ placeholder: start
       ? tr("bond-agents.loop.start.placeholder")
       : tr("bond-agents.loop.message.placeholder") });
-    this.ldText.set_rows(start ? 8 : 6);
+    this.ldText.set_auto_grow(5, 9);
+    this.ldText.on("change", (_event, cx) => {
+      this.clearLoopFieldError("text");
+      cx.notify();
+    });
+    this.ldScroll = ScrollHandle.new();
     this.ldMax = InputState.new({ placeholder: "1–1000" });
+    this.ldMax.on("change", (_event, cx) => {
+      this.clearLoopFieldError("max");
+      cx.notify();
+    });
     if (start && p.max !== null && p.max !== undefined) this.ldMax.set_value(String(p.max));
     if (!start) return;
     cx.spawn(async (cx) => {
@@ -852,6 +866,12 @@ export default class BondAgents extends View {
     });
   }
 
+  clearLoopFieldError(field) {
+    if (this.ld.errorField !== field) return;
+    this.ld.error = null;
+    this.ld.errorField = null;
+  }
+
   submitLoopDialog(cx) {
     const ld = this.ld;
     if (ld.busy) return;
@@ -860,11 +880,16 @@ export default class BondAgents extends View {
       : loopMessageBody(this.ldText.value(), tr);
     if (built.error) {
       ld.error = built.error;
+      ld.errorField = built.field;
+      const iterations = built.field === "max";
+      this.ldScroll.scroll_to_item(iterations ? 2 : ld.start ? 3 : 1);
+      (iterations ? this.ldMax : this.ldText).focus();
       cx.notify();
       return;
     }
     ld.busy = true;
     ld.error = null;
+    ld.errorField = null;
     cx.notify();
     cx.spawn(async (cx) => {
       try {
@@ -898,7 +923,7 @@ export default class BondAgents extends View {
       .when(!enabled, (el) => el.opacity(0.5))
       .when(enabled, (el) => el.cursor_pointer().on_click((_e, cx) => action(cx)))
       .child(text);
-    const length = String(this.ldText.value() ?? "").trim().length;
+    const length = loopText(this.ldText.value()).length;
     const ready = !ld.busy && !ld.loading;
     const title = props()?.title;
 
@@ -909,7 +934,7 @@ export default class BondAgents extends View {
         .child(div().text_size(UI.text.small).text_color(t.dim).child("Esc")))
       .when(Boolean(title), (el) => el.child(div().flex_none().text_size(UI.text.small).text_color(t.dim).truncate().child(String(title))))
       // With many plans the dialog outgrows the window: its body scrolls, the buttons stay.
-      .child(v_flex().id("ld-body").flex_1().min_h(0).gap(10).pr(4).overflow_y_scrollbar()
+      .child(v_flex().id("ld-body").flex_1().min_h(0).gap(10).pr(12).overflow_y_scrollbar().track_scroll(this.ldScroll)
       .child(div().text_size(UI.text.small).text_color(t.dim).child(ld.start
         ? tr("bond-agents.loop.start.intro")
         : tr("bond-agents.loop.message.intro")))
@@ -927,12 +952,12 @@ export default class BondAgents extends View {
         .child(v_flex().gap(4).child(label(tr("bond-agents.loop.start.iterations")))
           .child(h_flex().gap(8).items_center()
             .when(!ld.unlimited, (row) => row.child(div().w(90).child(Input.new(this.ldMax))))
-            .child(choice("ld-unlimited", tr("bond-agents.loop.start.unlimited"), ld.unlimited, (cx) => { ld.unlimited = !ld.unlimited; cx.notify(); })))))
+            .child(choice("ld-unlimited", tr("bond-agents.loop.start.unlimited"), ld.unlimited, (cx) => { ld.unlimited = !ld.unlimited; this.clearLoopFieldError("max"); cx.notify(); })))))
       .child(v_flex().gap(4)
         .child(h_flex().items_center()
           .child(div().flex_1().child(label(ld.start ? tr("bond-agents.loop.start.instructions") : tr("bond-agents.loop.message.instruction"))))
           .child(mono(div().text_size(UI.text.tiny).text_color(length > LOOP_TEXT_MAX ? t.blocked : t.dim)).child(`${length}/${LOOP_TEXT_MAX}`)))
-        .child(Textarea.new(this.ldText).p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12))))
+        .child(Textarea.new(this.ldText).flex_none().w_full().p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12))))
       .when(Boolean(ld.error), (el) => el.child(div().flex_none().text_size(UI.text.small).text_color(t.blocked).child(String(ld.error))))
       .child(h_flex().flex_none().pt(6).gap(8).justify_end()
         .child(button("ld-cancel", tr("bond-agents.dialog.cancel"), false, !ld.busy, () => closeOverlay(props().overlay)))

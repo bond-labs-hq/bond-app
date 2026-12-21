@@ -205,7 +205,11 @@ header or the title bar to restore the previous view without closing terminals.
 The sidebar's × only hides it. «Go to ticket» makes that ticket the starting
 point for the next visit. The board's new-ticket form carries a «Supervisable»
 check (ticked by default) saying whether the supervisor may help that ticket
-mechanically. The `bond-*` mods talk to the bond
+mechanically. Story and loop text fields grow up to a readable number of
+lines, then scroll inside the form. The loop counter uses the trimmed text
+that will be sent. Invalid ticket or loop submissions keep the draft, show
+the first error by the actions and move focus to the relevant field when
+available. The `bond-*` mods talk to the bond
 orchestrator's local API (`http://127.0.0.1:6969/api/v1`, token in
 `~/.bond-app/token`); without it the board says it can't connect.
 `bond` is also the fallback for a layout that can't load. The upstream
