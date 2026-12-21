@@ -1,11 +1,11 @@
 ---
 id: "2026-12-21-el-port-p3-del-supervisor-conversa-desde-la-consola-central-el-lateral-alternante-agentes-supervisor-stack-agents-body-y-senales-shared-de-apertura-y-ir-al-ticket-sin-dialogo-modal-ni-api-directa"
 title: "El port P3 del supervisor conversa desde la consola central: el lateral alternante Agentes/Supervisor (stack agents-body) y señales shared de apertura y «Ir al ticket», sin diálogo modal ni API directa"
-status: "proposed"
+status: "accepted"
 date: "2026-12-21"
 decided_by: "agent:pi/kevin"
-accepted_by: ""
-accepted_via: ""
+accepted_by: "user"
+accepted_via: "conversación pi 2026-12-21: «todo, la 1, la 2, la 3»"
 supersedes: ""
 superseded_by: ""
 links:

@@ -1,11 +1,11 @@
 ---
 id: "2026-12-18-el-port-p1-del-supervisor-a-bond-app-se-toma-del-estado-nucleo-legacy-2e8ec86-no-de-la-punta-lateral-consola-central-y-terminal-como-pestana-quedan-para-p3"
 title: "El port P1 del supervisor a bond-app se toma del estado núcleo (legacy 2e8ec86), no de la punta: lateral, consola central y terminal-como-pestaña quedan para P3"
-status: "proposed"
+status: "accepted"
 date: "2026-12-18"
 decided_by: "agent:pi/kevin"
-accepted_by: ""
-accepted_via: ""
+accepted_by: "user"
+accepted_via: "conversación pi 2026-12-21: «todo, la 1, la 2, la 3»"
 supersedes: ""
 superseded_by: ""
 links:

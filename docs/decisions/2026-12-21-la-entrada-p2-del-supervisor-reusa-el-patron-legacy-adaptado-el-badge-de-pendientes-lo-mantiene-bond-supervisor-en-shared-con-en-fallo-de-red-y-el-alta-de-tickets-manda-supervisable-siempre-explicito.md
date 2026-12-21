@@ -1,11 +1,11 @@
 ---
 id: "2026-12-21-la-entrada-p2-del-supervisor-reusa-el-patron-legacy-adaptado-el-badge-de-pendientes-lo-mantiene-bond-supervisor-en-shared-con-en-fallo-de-red-y-el-alta-de-tickets-manda-supervisable-siempre-explicito"
 title: "La entrada P2 del supervisor reusa el patrón legacy adaptado: el badge de pendientes lo mantiene bond-supervisor en shared (con «?» en fallo de red) y el alta de tickets manda supervisable siempre explícito"
-status: "proposed"
+status: "accepted"
 date: "2026-12-21"
 decided_by: "agent:pi/kevin"
-accepted_by: ""
-accepted_via: ""
+accepted_by: "user"
+accepted_via: "conversación pi 2026-12-21: «todo, la 1, la 2, la 3»"
 supersedes: ""
 superseded_by: ""
 links:
