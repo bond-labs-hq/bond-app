@@ -16,7 +16,7 @@ links:
   - "commit: bea6bd0 (legacy espera por run en el lateral, referencia)"
   - "commit: d47eb8a (legacy delegados Dockerless, referencia)"
   - "branch: plan/port-supervisor-bond-app-org-p3"
-  - "head: 343cd77"
+  - "head: 75bd1d6"
 ---
 
 
