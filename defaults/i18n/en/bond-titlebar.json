@@ -25,6 +25,7 @@
   "search": "Search tickets or branches…",
   "settings": "Settings",
   "agents": "Agents",
+  "agents.tooltip": "Agents: the selected ticket's team",
   "menu.dockerless": "New Dockerless ticket",
   "menu.hub": "New hub…",
   "menu.catalog": "New catalog…",
@@ -51,5 +52,10 @@
   "tickets_one": "{count} ticket",
   "tickets_other": "{count} tickets",
   "cost": "Spend:",
-  "new_ticket": "+ New ticket"
+  "new_ticket": "+ New ticket",
+  "supervisor": "Supervisor",
+  "supervisor.tooltip": "Supervisor: talk in the central console and decide its proposals",
+  "supervisor.tooltip_unknown": "Supervisor: couldn't check whether proposals are pending",
+  "supervisor.pending_one": "Supervisor: {count} proposal awaiting approval",
+  "supervisor.pending_other": "Supervisor: {count} proposals awaiting approval"
 }

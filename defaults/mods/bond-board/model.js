@@ -200,6 +200,21 @@ export function cardColumn(status, run, hcInfo) {
 }
 
 /**
+ * Qué hace el tablero con una petición «ir al ticket» del Supervisor (señal shared
+ * bond.supervisor.goto). Decisión pura, testeable:
+ * - «unknown»: el tablero todavía no ha cargado (red caída o primer arranque): NO se dice
+ *   «ya no existe» (no se sabe) y no se cambia de vista;
+ * - «missing»: el ticket ya no está: se indica y se queda donde estaba (sin cambiar a otro);
+ * - «open»: la vista del ticket se abre con la navegación normal del tablero (que no envía
+ *   mensajes ni aprueba nada: solo select/focus/show).
+ */
+export function gotoResolution(loaded, ticketIds, ticketId) {
+  if (!loaded) return "unknown";
+  const id = String(ticketId ?? "");
+  return (ticketIds ?? []).includes(id) ? "open" : "missing";
+}
+
+/**
  * One card per ticket, with what the card shows and which actions it offers.
  * `agentStatus`: terminal address -> { state, status } from `hc get` (may be empty).
  * Launching is only ever an action the person clicks (D4): nothing here starts a run.
@@ -562,6 +577,11 @@ export function validateNewTicket(form) {
   if (onHost) body.host = true;
   // «Docker en el run»: on unless unticked (decision 2026-11-25); always sent explicitly.
   body.docker = !onHost && f.docker !== false;
+  // «Supervisable» (plan 2026-12-18-port-supervisor P2): on unless unticked (the form's check
+  // goes marked by default); always sent explicitly, como docker (contrato: Ticket.supervisable
+  // default true). La acción autónoma del supervisor (vigilia) solo toca mecánicamente los
+  // supervisables; los demás, los informa/señala.
+  body.supervisable = f.supervisable !== false;
   // «Navegador del host»: only when ticked (the agents drive a Chrome of this machine).
   if (!onHost && f.host_browser === true) body.host_browser = true;
   // «Comprimir contexto (headroom)»: only when ticked (pi's own providers through headroom).

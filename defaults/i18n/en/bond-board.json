@@ -227,7 +227,11 @@
   "create.summary.no_repo": "no repo chosen",
   "create.summary.no_repos": "no repos chosen",
   "create.summary.pr": "PR #{number} · branch {head} → {base}",
+  "create.summary.supervisable_no": "supervisable no",
+  "create.summary.supervisable_yes": "supervisable yes",
   "create.summary.ticket_branch": "branch {branch}",
+  "create.supervisable": "Supervisable (the factory supervisor watches it)",
+  "create.supervisable.hint": "If it gets stuck, the supervisor can help; unticked, it only flags it.",
   "create.team_engine": "Team engine",
   "create.team_engine.hc": "Native panes (hc)",
   "create.team_engine.herdr": "Classic TUI (herdr)",
@@ -517,5 +521,9 @@
   "upgrade.keeps": "/workspace (uncommitted changes and worktrees) and the agents' sessions are kept. If something fails before the switch completes, the old container stays intact.",
   "upgrade.title": "Update container “{title}”",
   "upgrade.updating": "Updating…",
-  "vscode.open_failed": "Couldn't open 'code' (install VS Code and the Dev Containers extension). URI: {uri}"
+  "vscode.open_failed": "Couldn't open 'code' (install VS Code and the Dev Containers extension). URI: {uri}",
+  "goto.unchecked_title": "Ticket unchecked",
+  "goto.unchecked_body": "The board hasn't loaded yet; the view hasn't changed. Retry from the Supervisor.",
+  "goto.missing_title": "The ticket no longer exists",
+  "goto.missing_body": "«{id}» is no longer on the board: no other ticket was opened."
 }

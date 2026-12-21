@@ -109,15 +109,38 @@
         },
         {
           "id": "agents",
-          "type": "block",
+          "type": "column",
           "size": {
             "px": 240
           },
           "min": 160,
           "max": 420,
-          "content": {
-            "mod": "bond-agents"
-          }
+          "children": [
+            {
+              "id": "agents-body",
+              "type": "stack",
+              "active": "agents-panel",
+              "children": [
+                {
+                  "id": "agents-panel",
+                  "type": "block",
+                  "content": {
+                    "mod": "bond-agents"
+                  }
+                },
+                {
+                  "id": "supervisor-panel",
+                  "type": "block",
+                  "content": {
+                    "mod": "bond-supervisor",
+                    "props": {
+                      "view": "sidebar"
+                    }
+                  }
+                }
+              ]
+            }
+          ]
         }
       ]
     },
