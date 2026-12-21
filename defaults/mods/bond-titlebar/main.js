@@ -202,11 +202,16 @@ export function captureReturnState(tree, selectedTicket, selectedRun, focusedInf
   };
   const consoleNode = find(tree, "console");
   const boardNode = find(tree, "board");
+  const agents = find(tree, "agents");
+  const main = find(tree, "main");
   const size = boardNode && typeof boardNode.size === "object" && boardNode.size !== null ? boardNode.size : null;
   const f = focusedInfo && typeof focusedInfo === "object" ? focusedInfo : null;
   return {
     consoleShown: consoleNode ? !consoleNode.hidden : true,
     board: size,
+    agentsShown: agents ? !agents.hidden : null,
+    mainShown: main ? !main.hidden : null,
+    tab: typeof f?.tab === "string" && f.tab ? f.tab : null,
     ticket: selectedTicket ?? null,
     run: selectedRun ?? null,
     space: typeof f?.space === "string" && f.space ? f.space : null,
@@ -320,13 +325,14 @@ export default class BondTitlebar extends View {
    * marca «?» en vez de mostrar un número que puede estar viejo.
    */
   openSupervisor() {
-    let prevFocused = null;
-    try {
-      prevFocused = focused();
-    } catch {
-      prevFocused = null;
+    // A second click or a hidden sidebar belongs to the same visit.
+    if (!shared("bond.supervisor.return")) {
+      let prevFocused = null;
+      try {
+        prevFocused = focused();
+      } catch {}
+      setShared("bond.supervisor.return", captureReturnState(layout(), shared("bond.selected_ticket") ?? null, shared("bond.selected_run") ?? null, prevFocused));
     }
-    setShared("bond.supervisor.return", captureReturnState(layout(), shared("bond.selected_ticket") ?? null, shared("bond.selected_run") ?? null, prevFocused));
     const steps = [
       ["layout.show", { id: "agents" }],
       ["layout.select", { stack: "agents-body", child: "supervisor-panel" }],
@@ -548,6 +554,7 @@ export default class BondTitlebar extends View {
     const l = logo(t);
     const wordH = LOGO_H * 0.8;
 
+    const origin = shared("bond.supervisor.return");
     const stats = shared("bond.board_stats") ?? null;
     // Sin una carga exitosa no hay estadísticas: «—», nunca ceros que parecen reales
     // (decisión 2026-11-19).
@@ -590,8 +597,16 @@ export default class BondTitlebar extends View {
             .text_size(UI.text.tiny).font_family("JetBrains Mono").font_medium().text_color(t.accent).child(`v${VERSION}`))
       )
       .child(div().flex_1())
-      // Center: Global Metrics Banner
-      .child(
+      // The board handles both return buttons, even if the sidebar is hidden.
+      .child(origin ? own(
+        h_flex().id("bt-supervisor-back").flex_none().h(26).px(10).rounded(UI.radius).items_center()
+          .font_family(UI.fontSans).text_size(12).font_semibold().cursor_pointer()
+          .bg(t.selected).text_color(t.foreground).border_1().border_color(t.accent)
+          .hover((s) => s.bg(t.hover))
+          .tooltip(tr("bond-supervisor.sidebar.back.tooltip"))
+          .on_click(() => setShared("bond.supervisor.back", origin.at))
+          .child(tr(origin.run ? "bond-supervisor.sidebar.back_ticket" : "bond-supervisor.sidebar.back_board"))
+      ) :
         h_flex().id("bond-metrics-banner").flex_none().items_center().gap(8).px(10).h(28).rounded(UI.radius).bg(t.raised).border_1().border_color(t.border)
           .font_family("JetBrains Mono").text_size(UI.text.small)
           .child(

@@ -29,7 +29,7 @@ import {
   cleanRepoChips, listAssignedIssues, issueTicketId, searchRepos, listRepoIssues, searchJiraIssues, resetIssueProviderState, needsWizard, timeoutLabel,
   searchPullRequests, resolvePullRequest, parsePrSearchInput, formatSourceError, INIT_ARGV, azureChoices, repoCheckQuery, kindDefaults, compressApplies, cooldownNotice,
   setTranslator, tildePath, LOCAL_SPACES_KEY, readLocalSpaces, rememberLocalSpace, localRunSpacePlan,
-  gotoResolution,
+  gotoResolution, restoreSteps,
 } from "./model.js";
 import { stateColor, UI, settingsOverlay, createOverlay, markColor } from "./brand.js";
 import { hubNewMethods } from "./hub-new.js";
@@ -50,6 +50,8 @@ const SELECTED_TICKET_KEY = "bond.selected_ticket";
 // atiende una sola vez por valor. La señal se reclama en goto_handled ANTES de procesarla: el
 // refresco y el timer la ven una sola vez (el doble clic no duplica). Abrir un ticket aquí es
 // solo navegación: no se envía ningún mensaje ni se aprueba nada.
+const RETURN_KEY = "bond.supervisor.return";
+const BACK_KEY = "bond.supervisor.back";
 const GOTO_KEY = "bond.supervisor.goto";
 const GOTO_HANDLED_KEY = "bond.supervisor.goto_handled";
 // W-P2: the wizard is offered once per session (D-W2: afterwards it lives in Ajustes).
@@ -83,6 +85,8 @@ export default class BondBoard extends View {
     this.error = null;
     this.handle = cx.focus_handle();
     if (this.view === "board") {
+      // Shared values survive a restart, the board's session selection does not.
+      this.endSupervisorVisit();
       setShared(SELECTED_RUN_KEY, null);
       setShared(SELECTED_TICKET_KEY, null);
       try {
@@ -356,15 +360,65 @@ export default class BondBoard extends View {
         this.search.set_value(String(currentText ?? ""));
         dirty = true;
       }
-      const goto = shared(GOTO_KEY) ?? null;
-      if (goto !== null && goto !== (shared(GOTO_HANDLED_KEY) ?? null)) {
-        setShared(GOTO_HANDLED_KEY, goto);
-        this.handleGotoTicket(goto && typeof goto === "object" ? goto.ticket : null, cx);
-        dirty = true;
-      }
       if (dirty) cx.notify();
     });
     this.checkSetup(cx);
+  }
+
+  endSupervisorVisit(restore = false) {
+    if (!shared(RETURN_KEY)) return;
+    setShared(RETURN_KEY, null);
+    setShared(BACK_KEY, null);
+    setShared("bond.supervisor.open", null);
+    setShared(GOTO_KEY, null);
+    if (restore) return; // restoreSteps selects the panel along with the rest of the layout.
+    try {
+      run("layout.select", { stack: "agents-body", child: "agents-panel" });
+    } catch {}
+  }
+
+  // setShared redraws the board. Consume navigation here, even when the sidebar
+  // is unmounted. shared() returns a fresh object on every read, so compare ids.
+  supervisorNavigation(cards) {
+    const ret = shared(RETURN_KEY);
+    if (ret && ret.at != null && shared(BACK_KEY) === ret.at) {
+      this.returnToWork(ret, cards);
+      return;
+    }
+    const goto = shared(GOTO_KEY);
+    if (goto?.at != null && goto.at !== shared(GOTO_HANDLED_KEY)?.at) {
+      setShared(GOTO_HANDLED_KEY, goto);
+      this.handleGotoTicket(goto.ticket);
+    }
+  }
+
+  returnToWork(ret, cards) {
+    const ticketGone = ret.ticket && this.loaded && !cards.some((c) => c.id === ret.ticket && (!ret.run || c.run?.id === ret.run));
+    let spaceGone = false;
+    if (ret.space) {
+      try {
+        spaceGone = !(spaces() ?? []).some((s) => s.id === ret.space);
+      } catch {} // No space information on custom layouts.
+    }
+    this.endSupervisorVisit(true);
+    if (spaceGone || ticketGone) {
+      ret = { agentsShown: ret.agentsShown, consoleShown: false, board: { weight: 3 }, ticket: null, run: null };
+      notify({
+        title: tr("bond-supervisor.toast.back_board_title"),
+        body: spaceGone ? tr("bond-supervisor.toast.back_space_gone") : tr("bond-supervisor.toast.back_ticket_gone"),
+        level: "info",
+      });
+    }
+    // Restore the selection without selectCard: it may launch a dialog or create a space.
+    this.boardMode = ret.run ? "session" : "kanban";
+    this.selectedCardId = ret.ticket;
+    setShared(SELECTED_TICKET_KEY, ret.ticket);
+    setShared(SELECTED_RUN_KEY, ret.run);
+    for (const { cmd, args } of restoreSteps(ret)) {
+      try {
+        run(cmd, args);
+      } catch {}
+    }
   }
 
   /**
@@ -593,9 +647,8 @@ export default class BondBoard extends View {
     if (this.busy) return;
     const v = (k) => this.fields[k].value();
     let modelVal = null;
-    if (this.agent === "pi" && this.host && this.hostAvailable()) {
-      rows.push(div().id("ticket-host-model").text_size(UI.text.tiny).font_family(UI.fontSans).text_color(t.dim).child(tr("bond-board.create.host.model")));
-    } else if (this.agent === "pi") {
+    const onHost = this.host && this.hostAvailable();
+    if (this.agent === "pi" && !onHost) {
       const models = Array.isArray(this.setup?.models) ? this.setup.models : [];
       if (models.length > 0) {
         modelVal = this.selectedModel || null;
@@ -618,7 +671,7 @@ export default class BondBoard extends View {
           story: storyText.trim() ? storyText : this.pickedPr ? "" : undefined,
           bondify: this.bondify,
           supervisable: this.supervisable,
-          host: this.host && this.hostAvailable(),
+          host: onHost,
           docker: this.docker,
           host_browser: this.hostBrowser,
           compress_context: this.compressContext && compressApplies(this.agent, this.headroomPi).applies,
@@ -635,7 +688,7 @@ export default class BondBoard extends View {
           story: storyText.trim() ? storyText : this.pickedIssue ? "" : undefined,
           bondify: this.bondify,
           supervisable: this.supervisable,
-          host: this.host && this.hostAvailable(),
+          host: onHost,
           docker: this.docker,
           host_browser: this.hostBrowser,
           compress_context: this.compressContext && compressApplies(this.agent, this.headroomPi).applies,
@@ -1109,6 +1162,7 @@ export default class BondBoard extends View {
   }
 
   backToKanban(cx) {
+    this.endSupervisorVisit();
     this.boardMode = "kanban";
     this.selectedCardId = null;
     setShared(SELECTED_RUN_KEY, null);
@@ -1123,6 +1177,10 @@ export default class BondBoard extends View {
   }
 
   selectCard(card, cx) {
+    if (shared(RETURN_KEY)) {
+      this.endSupervisorVisit();
+      if (!card.run) this.backToKanban();
+    }
     // Un ticket Ready sin run no tiene sesión propia: no se salta a ninguna consola
     // (antes caía en el espacio que estuviera seleccionado, que no era el suyo);
     // el clic abre el lanzador, que es la acción de un Ready (D4).
@@ -1554,6 +1612,7 @@ export default class BondBoard extends View {
   renderBoard() {
     const t = theme();
     const cards = buildCards(this.tickets, this.runs, this.agentStatus);
+    this.supervisorNavigation(cards);
     this.syncSpaces(cards);
 
     const counts = columnCounts(cards);
@@ -1581,7 +1640,8 @@ export default class BondBoard extends View {
       if (activeCard) {
         return this.renderSessionBar(activeCard);
       }
-      this.backToKanban();
+      // While visiting the supervisor let the return action report a lost origin.
+      if (!shared(RETURN_KEY)) this.backToKanban();
     }
 
     const filter = shared(FILTER_KEY) ?? {};

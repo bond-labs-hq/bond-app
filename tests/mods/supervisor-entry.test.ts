@@ -19,6 +19,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { enT } from './i18n-en.ts';
+import { loadView } from './mod-handlers.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const modsDir = path.join(repoRoot, 'defaults', 'mods');
@@ -226,4 +227,30 @@ describe('supervisor entry (herdr-app check)', { skip: !hasHerdrApp() && 'bond-a
     assert.ok(untickedOpts.includes('ticket-supervisable'), 'the check stays in the box, unticked');
     assert.ok(!untickedOpts.includes('the supervisor can help'), 'unticked: no hint');
   });
+});
+
+it('a second entry after hiding the sidebar keeps the original console, size and focus', () => {
+  const state = new Map<string, any>([['bond.selected_ticket', 'T'], ['bond.selected_run', 'R']]);
+  const tree = { children: [
+    { id: 'board', size: { weight: 4 } }, { id: 'console', hidden: true },
+    { id: 'agents', hidden: true }, { id: 'main', hidden: true },
+  ] };
+  let focus = { space: 's1', tab: 'tab1', pane: 'p1' };
+  const bar = loadView('bond-titlebar', {
+    layout: () => tree, focused: () => focus, run() {},
+    shared: (k: string) => structuredClone(state.get(k)),
+    setShared: (k: string, v: unknown) => state.set(k, structuredClone(v)),
+  });
+  bar.openSupervisor();
+  const origin = state.get('bond.supervisor.return');
+  assert.deepStrictEqual([origin.agentsShown, origin.mainShown, origin.consoleShown], [false, false, false]);
+  assert.deepStrictEqual([origin.ticket, origin.run, origin.tab], ['T', 'R', 'tab1']);
+  Object.assign(tree.children[0], { size: { px: 38 } });
+  tree.children[1].hidden = false;
+  focus = { space: 's2', tab: 'tab2', pane: 'p2' };
+  bar.openSupervisor();
+  assert.deepStrictEqual(state.get('bond.supervisor.return'), origin);
+  state.delete('bond.supervisor.return');
+  bar.openSupervisor();
+  assert.strictEqual(state.get('bond.supervisor.return').pane, 'p2');
 });

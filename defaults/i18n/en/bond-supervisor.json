@@ -141,6 +141,8 @@
   "toast.already_decided": "That proposal was already decided ({error}).",
   "sidebar.title": "SUPERVISOR",
   "sidebar.back": "← Back",
+  "sidebar.back_board": "← Back to board",
+  "sidebar.back_ticket": "← Back to ticket",
   "sidebar.back.tooltip": "Go back to the board or the ticket with its previous arrangement (without closing terminals)",
   "sidebar.close.tooltip": "Hide the sidebar (the supervisor's session stays alive)",
   "sidebar.starting": "Starting: its session opens in the console as soon as it is ready.",

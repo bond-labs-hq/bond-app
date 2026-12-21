@@ -524,24 +524,6 @@ export function openReferenceTicket(returnState, currentSelection) {
 }
 
 /**
- * Los pasos de «Volver al trabajo»: volver al panel de Agentes del lateral y restaurar la
- * disposición previa capturada al entrar — tamaños (consola oculta/visible, tablero) y el
- * espacio y el panel previos (space.select + pane.focus). Ningún paso cierra terminales,
- * pestañas ni espacios: solo select/focus/show/hide/resize. Basura o null → sin pasos.
- */
-export function restoreSteps(ret) {
-  if (!ret || typeof ret !== "object") return [];
-  const steps = [{ cmd: "layout.select", args: { stack: "agents-body", child: "agents-panel" } }];
-  if (ret.consoleShown === false) steps.push({ cmd: "layout.hide", args: { id: "console" } });
-  const board = ret.board && typeof ret.board === "object" ? ret.board : null;
-  if (board && typeof board.px === "number") steps.push({ cmd: "layout.resize", args: { id: "board", px: board.px } });
-  else if (board && typeof board.weight === "number") steps.push({ cmd: "layout.resize", args: { id: "board", weight: board.weight } });
-  if (typeof ret.space === "string" && ret.space) steps.push({ cmd: "space.select", args: { id: ret.space } });
-  if (typeof ret.pane === "string" && ret.pane) steps.push({ cmd: "pane.focus", args: { pane: ret.pane } });
-  return steps;
-}
-
-/**
  * El objeto 'vigilia' del cuerpo del PUT desde el formulario { enabled, interval_minutes,
  * max_actions_per_night } (los números pueden llegar como texto de los inputs). Vacío → el
  * default del contrato; fuera del rango (15–720 min, 1–50 acciones) → `{ error }` antes de

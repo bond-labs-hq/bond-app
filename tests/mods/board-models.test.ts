@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import path from 'node:path';
 import { enT } from './i18n-en.ts';
+import { loadView } from './mod-handlers.ts';
 
 const mods = path.join(import.meta.dirname, '..', '..', 'defaults', 'mods');
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -341,4 +342,42 @@ describe('azure-run: the new-ticket form', () => {
     assert.strictEqual(board.azureChoices(session, T2, SUB_A).subscription, '33333333-3333-3333-3333-333333333333', 'a subscription of another tenant is not kept');
     assert.deepStrictEqual(board.azureChoices({ configured: false }), { tenants: [], tenant: null, subs: [], subscription: null });
   });
+});
+
+describe('create handler: manual and PR tickets', () => {
+  for (const kind of ['scratch', 'pr']) for (const agent of ['pi', 'claude']) {
+    it(`${kind} · ${agent}: validate before saving and ignore a second click while busy`, async () => {
+      const posts: any[] = [];
+      const tasks: Promise<void>[] = [];
+      const cx = { notify() {}, spawn(fn: () => Promise<void>) { tasks.push(fn()); } };
+      const form = loadView('bond-board', {
+        ...board, tr: enT, props: () => ({}), notify() {}, setShared() {}, closeOverlay() {},
+        api: async (route: string, options: any) => { posts.push({ route, ...options }); return {}; },
+      });
+      const field = (v: string) => ({ value: () => v });
+      Object.assign(form, {
+        createKind: kind, agent, mode: 'repo', host: true, selectedModel: 'container/model',
+        setup: { models: ['container/model'] }, listRepos: [], story: field('first\nsecond'),
+        fields: { title: field(''), repo: field('https://github.com/o/r.git'), issue: field(''),
+          hub: field(''), base: field(''), budget: field('2'), memory: field('8'), timeout: field('0'), loopMax: field('10') },
+      });
+      form.create(cx);
+      assert.ok(form.errors.title);
+      assert.ok(!form.busy && !posts.length);
+      form.fields.title = field('Fix the scroll');
+      if (kind === 'pr') {
+        form.create(cx);
+        assert.ok(form.errors.source_pr_url);
+        form.pickedPr = { url: 'https://github.com/o/r/pull/42' };
+      }
+      form.create(cx);
+      form.create(cx);
+      await Promise.all(tasks);
+      assert.strictEqual(posts.length, 1);
+      const { route, method, body } = posts[0];
+      assert.deepStrictEqual([route, method, body.agent, body.host, body.story], ['/tickets', 'POST', agent, true, 'first\nsecond']);
+      assert.strictEqual(body.source_pr_url, form.pickedPr?.url);
+      assert.ok(!('model' in body) && !('memory_gib' in body));
+    });
+  }
 });
