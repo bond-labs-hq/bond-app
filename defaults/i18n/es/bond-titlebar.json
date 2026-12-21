@@ -25,6 +25,7 @@
   "search": "Buscar ticket o rama…",
   "settings": "Ajustes",
   "agents": "Agentes",
+  "agents.tooltip": "Agentes: el equipo del ticket seleccionado",
   "menu.dockerless": "Nuevo ticket Dockerless",
   "menu.hub": "Nuevo hub…",
   "menu.catalog": "Nuevo catálogo…",
@@ -53,7 +54,7 @@
   "cost": "Gasto:",
   "new_ticket": "+ Nuevo ticket",
   "supervisor": "Supervisor",
-  "supervisor.tooltip": "Supervisor: supervisión y ayuda de la factoría",
+  "supervisor.tooltip": "Supervisor: conversar en la consola central y decidir sus propuestas",
   "supervisor.tooltip_unknown": "Supervisor: no se pudo comprobar si hay propuestas pendientes",
   "supervisor.pending_one": "Supervisor: {count} propuesta pendiente de autorización",
   "supervisor.pending_other": "Supervisor: {count} propuestas pendientes de autorización"

@@ -29,6 +29,7 @@ import {
   cleanRepoChips, listAssignedIssues, issueTicketId, searchRepos, listRepoIssues, searchJiraIssues, resetIssueProviderState, needsWizard, timeoutLabel,
   searchPullRequests, resolvePullRequest, parsePrSearchInput, formatSourceError, INIT_ARGV, azureChoices, repoCheckQuery, kindDefaults, compressApplies, cooldownNotice,
   setTranslator, tildePath, LOCAL_SPACES_KEY, readLocalSpaces, rememberLocalSpace, localRunSpacePlan,
+  gotoResolution,
 } from "./model.js";
 import { stateColor, UI, settingsOverlay, createOverlay, markColor } from "./brand.js";
 import { hubNewMethods } from "./hub-new.js";
@@ -44,6 +45,13 @@ const REFRESH_KEY = "bond.board.refresh";
 const FILTER_KEY = "bond.board.filter";
 const SELECTED_RUN_KEY = "bond.selected_run";
 const SELECTED_TICKET_KEY = "bond.selected_ticket";
+// «Ir al ticket» desde la cola de propuestas del Supervisor (bond-supervisor): el Supervisor
+// pide la navegación con un timestamp en shared; el tablero (dueño del dato run→espacio) la
+// atiende una sola vez por valor. La señal se reclama en goto_handled ANTES de procesarla: el
+// refresco y el timer la ven una sola vez (el doble clic no duplica). Abrir un ticket aquí es
+// solo navegación: no se envía ningún mensaje ni se aprueba nada.
+const GOTO_KEY = "bond.supervisor.goto";
+const GOTO_HANDLED_KEY = "bond.supervisor.goto_handled";
 // W-P2: the wizard is offered once per session (D-W2: afterwards it lives in Ajustes).
 let wizardOffered = false;
 
@@ -348,9 +356,38 @@ export default class BondBoard extends View {
         this.search.set_value(String(currentText ?? ""));
         dirty = true;
       }
+      const goto = shared(GOTO_KEY) ?? null;
+      if (goto !== null && goto !== (shared(GOTO_HANDLED_KEY) ?? null)) {
+        setShared(GOTO_HANDLED_KEY, goto);
+        this.handleGotoTicket(goto && typeof goto === "object" ? goto.ticket : null, cx);
+        dirty = true;
+      }
       if (dirty) cx.notify();
     });
     this.checkSetup(cx);
+  }
+
+  /**
+   * Atiende «ir al ticket» desde la cola de propuestas del Supervisor. Con el tablero cargado:
+   * si el ticket existe, se abre con la navegación normal (selectCard: espacio del run,
+   * consola, selección — sin mensajes ni aprobaciones); si ya no existe, se dice y NO se
+   * cambia a otro ticket. Sin carga (red caída o primer arranque) se dice «no se pudo
+   * comprobar»: no se dice «ya no existe» sin saberlo.
+   */
+  handleGotoTicket(ticketId, cx) {
+    const id = typeof ticketId === "string" && ticketId ? ticketId : "";
+    if (!id) return;
+    const resolution = gotoResolution(this.loaded, this.tickets.map((t) => t.id), id);
+    if (resolution === "unknown") {
+      notify({ title: tr("bond-board.goto.unchecked_title"), body: tr("bond-board.goto.unchecked_body"), level: "info" });
+      return;
+    }
+    if (resolution === "missing") {
+      notify({ title: tr("bond-board.goto.missing_title"), body: tr("bond-board.goto.missing_body", { id }), level: "info" });
+      return;
+    }
+    const card = buildCards(this.tickets, this.runs, this.agentStatus).find((c) => c.id === id);
+    if (card) this.selectCard(card, cx);
   }
 
   // W-P2: first launch — GET /setup says the orchestrator is not configured and the

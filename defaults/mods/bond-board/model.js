@@ -200,6 +200,21 @@ export function cardColumn(status, run, hcInfo) {
 }
 
 /**
+ * Qué hace el tablero con una petición «ir al ticket» del Supervisor (señal shared
+ * bond.supervisor.goto). Decisión pura, testeable:
+ * - «unknown»: el tablero todavía no ha cargado (red caída o primer arranque): NO se dice
+ *   «ya no existe» (no se sabe) y no se cambia de vista;
+ * - «missing»: el ticket ya no está: se indica y se queda donde estaba (sin cambiar a otro);
+ * - «open»: la vista del ticket se abre con la navegación normal del tablero (que no envía
+ *   mensajes ni aprueba nada: solo select/focus/show).
+ */
+export function gotoResolution(loaded, ticketIds, ticketId) {
+  if (!loaded) return "unknown";
+  const id = String(ticketId ?? "");
+  return (ticketIds ?? []).includes(id) ? "open" : "missing";
+}
+
+/**
  * One card per ticket, with what the card shows and which actions it offers.
  * `agentStatus`: terminal address -> { state, status } from `hc get` (may be empty).
  * Launching is only ever an action the person clicks (D4): nothing here starts a run.

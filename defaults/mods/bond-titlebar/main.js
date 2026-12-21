@@ -9,7 +9,7 @@
 // - Right: Search input ("Buscar ticket o rama..."), + Nuevo Ticket (primary), the «⋯» menu (new hub, new catalog, mode and theme), Settings (layout.toggle)
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
-import { run, theme, themes, layout, window as win, shared, setShared, openOverlay, closeOverlay, props, appHome, readTextFile, writeTextFile, settings, notify, t as tr } from "herdr";
+import { run, theme, themes, layout, window as win, shared, setShared, openOverlay, closeOverlay, props, appHome, readTextFile, writeTextFile, settings, notify, focused, t as tr } from "herdr";
 import { logo, UI, stateColor, isDark, settingsOverlay, createOverlay, hubNewOverlay, catalogNewOverlay, markColor } from "./brand.js";
 import { VERSION } from "./version.js";
 
@@ -185,6 +185,36 @@ function findNode(node, id) {
   return null;
 }
 
+/**
+ * La disposición previa que «← Volver» del supervisor restaura — la consola oculta o visible,
+ * el tamaño del bloque del tablero, el ticket/run seleccionados y el espacio y panel previos
+ * (focused()). Puro y autónomo (los tests lo cargan del fuente): nunca cierra terminales.
+ */
+export function captureReturnState(tree, selectedTicket, selectedRun, focusedInfo) {
+  const find = (node, id) => {
+    if (!node || typeof node !== "object") return null;
+    if (node.id === id) return node;
+    for (const child of node.children ?? []) {
+      const found = find(child, id);
+      if (found) return found;
+    }
+    return null;
+  };
+  const consoleNode = find(tree, "console");
+  const boardNode = find(tree, "board");
+  const size = boardNode && typeof boardNode.size === "object" && boardNode.size !== null ? boardNode.size : null;
+  const f = focusedInfo && typeof focusedInfo === "object" ? focusedInfo : null;
+  return {
+    consoleShown: consoleNode ? !consoleNode.hidden : true,
+    board: size,
+    ticket: selectedTicket ?? null,
+    run: selectedRun ?? null,
+    space: typeof f?.space === "string" && f.space ? f.space : null,
+    pane: typeof f?.pane === "string" && f.pane ? f.pane : null,
+    at: Date.now(),
+  };
+}
+
 const FILTER_KEY = "bond.board.filter";
 
 export default class BondTitlebar extends View {
@@ -248,26 +278,75 @@ export default class BondTitlebar extends View {
     );
   }
 
-  panelButton(id, icon, label, node) {
+  /** El botón «Agentes» lleva el lateral al panel de Agentes (el stack «agents-body» alternaba
+   *  con el Supervisor) y, si el lateral está oculto, lo muestra. Se ilumina solo cuando el
+   *  lateral se ve Y el panel activo es el de Agentes. */
+  agentsButton() {
     const t = theme();
-    const n = findNode(layout(), node);
-    const shown = Boolean(n) && !n.hidden;
+    const l = layout();
+    const node = findNode(l, "agents");
+    const stack = findNode(l, "agents-body");
+    const shown = Boolean(node) && !node.hidden && (!stack || stack.active === "agents-panel");
     return own(
-      h_flex().id(id).flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
+      h_flex().id("bt-agents").flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
         .text_size(UI.text.small).font_family(UI.fontSans).font_medium()
         .bg(shown ? t.selected : t.raised)
         .text_color(shown ? t.foreground : t.muted)
         .border_1().border_color(shown ? t.accent : t.border)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
-        .on_click(() => run("layout.toggle", { id: node }))
-        .child(svg(`${ICONS}/${icon}.svg`).size(13))
-        .child(label),
+        .tooltip(tr("bond-titlebar.agents.tooltip"))
+        .on_click(() => {
+          try {
+            run("layout.select", { stack: "agents-body", child: "agents-panel" });
+          } catch {}
+          try {
+            run("layout.show", { id: "agents" });
+          } catch {}
+        })
+        .child(svg(`${ICONS}/agents.svg`).size(13))
+        .child(tr("bond-titlebar.agents")),
     );
   }
 
-  /** El botón «Supervisor» (plan 2026-12-18-port-supervisor P2): abre el panel del
-   *  supervisor (bond-supervisor) con auto — arranca/reanuda su sesión hc — y anuncia las
-   *  propuestas pendientes con un badge sobre shared ("bond.supervisor_pending", que
+  /**
+   * El botón «Supervisor» abre la conversación desde la consola central — ya no hay diálogo
+   * modal. Un clic: captura la disposición previa para «← Volver» (bond.supervisor.return),
+   * lleva el lateral al panel del supervisor, revela la consola central y avisa a
+   * bond-supervisor (bond.supervisor.open, un timestamp por pulsación) para que reutilice la
+   * sesión viva o la inicie bajo demanda y coloque su terminal en cuanto quede listo. El doble
+   * clic no duplica: la señal se deduplica por valor y el arranque es idempotente. Si hay
+   * propuestas pendientes, un badge las anuncia (shared «bond.supervisor_pending», que
+   * bond-supervisor mantiene al leer GET /supervisor/actions); con fallo de red el badge se
+   * marca «?» en vez de mostrar un número que puede estar viejo.
+   */
+  openSupervisor() {
+    let prevFocused = null;
+    try {
+      prevFocused = focused();
+    } catch {
+      prevFocused = null;
+    }
+    setShared("bond.supervisor.return", captureReturnState(layout(), shared("bond.selected_ticket") ?? null, shared("bond.selected_run") ?? null, prevFocused));
+    const steps = [
+      ["layout.show", { id: "agents" }],
+      ["layout.select", { stack: "agents-body", child: "supervisor-panel" }],
+      ["layout.show", { id: "console" }],
+      ["layout.show", { id: "main" }],
+      ["layout.resize", { id: "board", px: 38 }],
+    ];
+    for (const [cmd, args] of steps) {
+      try {
+        run(cmd, args);
+      } catch {
+        // Un paso que falle (p. ej. un layout custom sin ese nodo) no impide el resto.
+      }
+    }
+    setShared("bond.supervisor.open", Date.now());
+  }
+
+  /** El botón «Supervisor» (plan 2026-12-18-port-supervisor P2, rediseño P3): pide la
+   *  apertura con openSupervisor() — la conversación ocurre en la consola central — y anuncia
+   *  las propuestas pendientes con un badge sobre shared ("bond.supervisor_pending", que
    *  bond-supervisor mantiene al leer GET /supervisor/actions). Con fallo de red ese mod
    *  pone "?" (desconocido) y el badge pasa a «?»: nunca un número rancio. */
   supervisorButton() {
@@ -285,7 +364,7 @@ export default class BondTitlebar extends View {
           : hasPending
             ? tr("bond-titlebar.supervisor.pending", { count: pending })
             : tr("bond-titlebar.supervisor.tooltip"))
-        .on_click(() => openOverlay({ mod: "bond-supervisor", kind: "dialog", modal: true, width: 480, height: 0.62, props: { view: "panel", auto: true } }))
+        .on_click(() => this.openSupervisor())
         .text_size(UI.text.small).font_family(UI.fontSans).font_medium()
         .child(svg(`${ICONS}/supervisor.svg`).size(13))
         .child(tr("bond-titlebar.supervisor"))
@@ -577,10 +656,11 @@ export default class BondTitlebar extends View {
           )
           // Settings button
           .child(this.settingsButton())
-          // Agentes button (keeps layout.toggle agents)
-          .child(this.panelButton("bt-agents", "agents", tr("bond-titlebar.agents"), "agents"))
-          // Supervisor (plan 2026-12-18-port-supervisor P2): abre el modo bond-supervisor
-          // ({ view: "panel", auto: true }) junto a «Agentes».
+          // Agentes button: el lateral vuelve al panel de Agentes (rediseño del supervisor).
+          .child(this.agentsButton())
+          // Supervisor (plan 2026-12-18-port-supervisor P3): revela la consola central, lleva
+          // el lateral al supervisor y pide la sesión bajo demanda (bond-supervisor la coloca
+          // en cuanto quede lista; «← Volver» devuelve la disposición previa).
           .child(this.supervisorButton())
       )
       // Window buttons

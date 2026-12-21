@@ -521,5 +521,9 @@
   "upgrade.keeps": "/workspace (uncommitted changes and worktrees) and the agents' sessions are kept. If something fails before the switch completes, the old container stays intact.",
   "upgrade.title": "Update container “{title}”",
   "upgrade.updating": "Updating…",
-  "vscode.open_failed": "Couldn't open 'code' (install VS Code and the Dev Containers extension). URI: {uri}"
+  "vscode.open_failed": "Couldn't open 'code' (install VS Code and the Dev Containers extension). URI: {uri}",
+  "goto.unchecked_title": "Ticket unchecked",
+  "goto.unchecked_body": "The board hasn't loaded yet; the view hasn't changed. Retry from the Supervisor.",
+  "goto.missing_title": "The ticket no longer exists",
+  "goto.missing_body": "«{id}» is no longer on the board: no other ticket was opened."
 }

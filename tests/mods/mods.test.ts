@@ -1508,7 +1508,16 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
       return null;
     };
     assert.strictEqual(find(layout, 'settings'), null);
-    assert.deepStrictEqual(find(layout, 'agents')?.content, { mod: 'bond-agents' });
+    // P3 del port del supervisor: «agents» es la columna del lateral con el stack
+    // «agents-body», que alterna Agentes y el Supervisor (el lateral empieza en Agentes).
+    assert.strictEqual((find(layout, 'agents') as { type: string })?.type, 'column');
+    assert.strictEqual((find(layout, 'agents-body') as { type: string })?.type, 'stack');
+    assert.deepStrictEqual(
+      ((find(layout, 'agents-body') as { children: Array<{ id: string }> }).children).map((c) => c.id),
+      ['agents-panel', 'supervisor-panel'],
+    );
+    assert.deepStrictEqual(find(layout, 'agents-panel')?.content, { mod: 'bond-agents' });
+    assert.deepStrictEqual(find(layout, 'supervisor-panel')?.content, { mod: 'bond-supervisor', props: { view: 'sidebar' } });
     assert.deepStrictEqual((find(layout, 'board')?.size as { weight: number }).weight, 3);
     // El bloque board admite encogerse hasta 38 px para la barra de sesión (P1).
     assert.ok(Number(find(layout, 'board')?.min) >= 38, 'board min keeps the session bar usable without crushing');
@@ -1524,7 +1533,11 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     const titlebar = fs.readFileSync(path.join(modsDir, 'bond-titlebar', 'main.js'), 'utf8');
     assert.ok(titlebar.includes('"agents")'), 'the title bar toggles agents');
     assert.match(titlebar, /openOverlay\(settingsOverlay\(\)\)/, 'and opens the Ajustes dialog');
-    assert.match(titlebar, /run\("layout\.toggle", \{ id: node \}\)/);
+    // P3 del port: el botón «Agentes» devuelve el lateral a los agentes y lo revela (el
+    // supervisor se abre desde la consola central, sin layout.toggle).
+    assert.match(titlebar, /run\("layout\.select", \{ stack: "agents-body", child: "agents-panel" \}\)/);
+    assert.match(titlebar, /run\("layout\.show", \{ id: "agents" \}\)/);
+    assert.ok(!/run\("layout\.toggle", \{ id: node \}\)/.test(titlebar), 'the agents button no longer toggles the column blindly');
     assert.ok(fs.existsSync(path.join(repoRoot, 'defaults', 'layouts', 'bond.svg')));
   });
 

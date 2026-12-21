@@ -134,7 +134,16 @@ export function normalizeAction(raw) {
   return {
     id: a.id,
     kind,
+    // La delegación (Dockerless): quién, con qué agente y con qué encargo, visibles en la
+    // propuesta ANTES de aprobarla (el delegado se abre en el espacio del ticket).
+    ...(kind === "delegate" && typeof a.params?.agent === "string" && typeof a.params?.name === "string"
+      && typeof a.params?.message === "string"
+      ? { delegation: [a.params.name, a.params.agent, a.params.message].join(" · ") } : {}),
     run_id: typeof a.run_id === "string" ? a.run_id : "",
+    // El orquestador guarda el ticket del run que propone (el run existe cuando se propone
+    // la acción). La tarjeta pinta «Ticket: …» y «Ir al ticket»; ausente o basura, cadena
+    // vacía (la tarjeta dice «sin ticket» y no ofrece abrir nada).
+    ticket_id: typeof a.ticket_id === "string" ? a.ticket_id : "",
     reason: typeof a.reason === "string" ? a.reason : "",
     status: ACTION_STATUSES.includes(a.status) ? a.status : "pending",
     // El orquestador deriva el flag del kind y lo envía en cada acción; la UI lo consume tal
@@ -160,6 +169,52 @@ export function pendingActions(actions) {
 /** Las ya decididas (ejecutadas/fallidas/rechazadas), más recientes primero, como las da la API. */
 export function decidedActions(actions, limit = 8) {
   return (Array.isArray(actions) ? actions : []).filter((a) => a && a.status !== "pending").slice(0, limit);
+}
+
+/**
+ * El resultado de una acción ya decidida, para la fila del histórico («ver el resultado»).
+ * Ejecutada: los campos que deja el orquestador (state/agent/terminal/resume_at) o un fallback
+ * honesto; fallida: result.error si existe; rechazada: no se ejecutará. Pendiente: sin resultado
+ * todavía (cadena vacía). Los textos salen del catálogo (setTranslator).
+ */
+export function actionOutcome(action) {
+  const a = action && typeof action === "object" ? action : {};
+  if (a.status === "pending") return "";
+  if (a.status === "rejected") return tr("outcome.rejected");
+  if (a.status === "failed") {
+    const err = a.result && typeof a.result === "object" && typeof a.result.error === "string" ? a.result.error.trim() : "";
+    return err ? tr("outcome.failed", { error: err }) : tr("outcome.failed_plain");
+  }
+  if (a.status === "executed") {
+    const r = a.result && typeof a.result === "object" ? a.result : null;
+    if (!r) return tr("outcome.executed_plain");
+    const parts = [];
+    if (typeof r.state === "string" && r.state.trim()) parts.push(tr("outcome.part_state", { value: r.state.trim() }));
+    if (typeof r.agent === "string" && r.agent.trim()) parts.push(tr("outcome.part_agent", { value: r.agent.trim() }));
+    if (typeof r.terminal === "string" && r.terminal.trim()) parts.push(tr("outcome.part_terminal", { value: r.terminal.trim() }));
+    if (typeof r.resume_at === "string" && r.resume_at.trim()) parts.push(tr("outcome.part_resume", { value: r.resume_at.trim() }));
+    return parts.length > 0 ? tr("outcome.executed", { detail: parts.join(" · ") }) : tr("outcome.executed_plain");
+  }
+  return "";
+}
+
+/**
+ * El resumen compacto del lateral, sin confundir «cero» con «no se sabe». Cada dato viaja con
+ * su incertidumbre: si GET /supervisor/actions falló, los pendientes son desconocidos
+ * (pendingUnknown: true, pendingCount: null) — nunca «0 pendientes» con la red caída; igual con
+ * GET /supervisor/status para la factoría. La vista pinta «¿?» donde hay unknown.
+ */
+export function compactSummary(ctx) {
+  const { pendingCount, actionsError, factoria, factoriaError } = ctx ?? {};
+  const pendingUnknown = Boolean(actionsError) || !Number.isInteger(pendingCount) || (pendingCount ?? -1) < 0;
+  const factoryUnknown = !factoria || Boolean(factoriaError);
+  return {
+    pendingUnknown,
+    pendingCount: pendingUnknown ? null : pendingCount,
+    factoryUnknown,
+    runs: factoryUnknown ? null : factoria.runs.length,
+    stuck: factoryUnknown ? null : factoria.stuck.length,
+  };
 }
 
 /** ¿Hay agente con el que arrancar la sesión? Sin él, POST /session/start responde 400. */
@@ -192,6 +247,7 @@ export function sessionTone(state) {
 
 /** Las palabras de cada kind de acción (P1 mecánicas + las destructivas del histórico). */
 const ACTION_KIND_KEYS = {
+  delegate: "kind.delegate",
   nudge: "kind.nudge",
   relaunch: "kind.relaunch",
   resume: "kind.resume",
@@ -286,6 +342,16 @@ export function digestLines(digest) {
     if (!s) return;
     lines.push({ text: s, header: Boolean(isHeader), flagged: flagged(key) });
   };
+  // Un escalar suelto se lee «clave: valor» (antes se volcaba crudo: un ISO timestamp sin su
+  // clave). Las horas ISO del orquestador (generated_at) salen en hora local corta — la misma
+  // de las filas —; el resto del valor viaja tal cual (fidelidad con lo que muestra el
+  // orquestador: mismo contenido, legible).
+  const scalar = (key, value) => {
+    const s = String(value).trim();
+    if (!s) return "";
+    const t = /^\d{4}-\d{2}-\d{2}T/.test(s) ? actionTime(s) : "";
+    return t ? `${key}: ${t}` : `${key}: ${s}`;
+  };
   if (typeof digest === "string") {
     for (const l of digest.split("\n")) push(l, null, false);
   } else if (Array.isArray(digest)) {
@@ -296,6 +362,8 @@ export function digestLines(digest) {
         if (value.length === 0) continue;
         push(key, key, true);
         for (const item of value) push(item, key, false);
+      } else if (value !== null && value !== undefined && typeof value !== "object") {
+        push(scalar(key, value), key, false);
       } else {
         push(value, key, false);
       }
@@ -306,14 +374,65 @@ export function digestLines(digest) {
 
 // ---- P3: la sección «Factoría» (GET /supervisor/status) y los informes como artefacto ---------
 
+// Esperas y autonomía (rediseño supervisor-de-la-factoria, P3): el orquestador clasifica cada
+// espera de un run con su evidencia (misma política que la vigilia) y la envía en cada run de
+// GET /supervisor/status como `attention: { kind, reason }`. La UI NO reclasifica ni actúa:
+// refleja la clasificación que recibe. La AUSENCIA de clasificación (o una kind inválida)
+// implica información insuficiente para automatizar → se pinta como hoy, sin badge y sin
+// ninguna automatización por defecto. La API sigue siendo la autoridad: si la espera cambia
+// tras el aviso, el próximo refresco reconsultar y pinta la clasificación nueva.
+
+/** Los kinds de attention del contrato (bond-orchestrator): human (espera a una persona —
+ *  solicitud de persona de Gru, pausa—), scheduled (reanudación prevista), mechanical
+ *  (incidencia mecánica confirmada), unknown (espera ambigua: se informa sin intervenir) y
+ *  none (actividad normal, sin espera). */
+export const ATTENTION_KINDS = ["human", "scheduled", "mechanical", "unknown", "none"];
+
+/**
+ * Sanear el 'attention' de un run: solo pasan las kinds del contrato; basura, forma rara o
+ * kind desconocida → null (sin clasificación = información insuficiente para automatizar:
+ * el run se pinta como hoy). El reason es texto libre del orquestador (puede ir vacío).
+ */
+export function normalizeAttention(raw) {
+  if (!raw || typeof raw !== "object") return null;
+  if (!ATTENTION_KINDS.includes(raw.kind)) return null;
+  return { kind: raw.kind, reason: typeof raw.reason === "string" ? raw.reason.trim() : "" };
+}
+
+/**
+ * Lo que cada kind muestra en el lateral: su palabra, el siguiente paso que le corresponde y
+ * el color temático (id de stateColor o clave del tema). Los textos salen del catálogo
+ * (attention.<kind>.label / .next). `none` y la ausencia de clasificación no pintan nada
+ * (null): compatibilidad con respuestas anteriores — un run sin attention mantiene el
+ * comportamiento de hoy.
+ */
+const ATTENTION_TONES = { human: "waiting", scheduled: "muted", mechanical: "accent", unknown: "blocked" };
+export function attentionView(attention) {
+  if (!attention || typeof attention !== "object" || attention.kind === "none") return null;
+  const kind = ATTENTION_TONES[attention.kind] ? attention.kind : null;
+  if (!kind) return null;
+  return {
+    label: tr(`attention.${kind}.label`),
+    nextStep: tr(`attention.${kind}.next`),
+    color: ATTENTION_TONES[kind],
+  };
+}
+
+/** Cuántos runs de la factoría llevan una espera que se refleja (kind ≠ none y con
+ *  presentación): la nota de la sección plegada lo enseña sin abrirla. */
+export function attentionWaits(runs) {
+  return (Array.isArray(runs) ? runs : []).filter((r) => r && attentionView(r && r.attention)).length;
+}
+
 /** Sanear GET /supervisor/status para la sección Factoría (solo lectura): runs en marcha con
- *  su flag supervisable, tickets activos y runs atascados. La forma cruda nunca se confía. */
+ *  su flag supervisable y su attention (clasificación de la espera; null si no viene),
+ *  tickets activos y runs atascados. La forma cruda nunca se confía. */
 export function normalizeSupervisorStatus(raw) {
   const s = raw && typeof raw === "object" ? raw : {};
   const str = (x) => (typeof x === "string" ? x : "");
   const runs = (Array.isArray(s.runs) ? s.runs : [])
     .filter((r) => r && typeof r === "object" && typeof r.id === "string" && r.id)
-    .map((r) => ({ id: r.id, ticket_id: str(r.ticket_id), state: str(r.state), agent: typeof r.agent === "string" ? r.agent : null, supervisable: r.supervisable === true }));
+    .map((r) => ({ id: r.id, ticket_id: str(r.ticket_id), state: str(r.state), agent: typeof r.agent === "string" ? r.agent : null, supervisable: r.supervisable === true, attention: normalizeAttention(r.attention) }));
   const tickets = (Array.isArray(s.tickets) ? s.tickets : [])
     .filter((t) => t && typeof t === "object" && typeof t.id === "string" && t.id)
     .map((t) => ({ id: t.id, title: str(t.title), supervisable: t.supervisable === true }));
@@ -344,18 +463,82 @@ export function normalizeReportList(raw) {
 
 /**
  * Cómo abrir/anclar la sesión del supervisor, como los terminales de agente: si su terminal
- * ya tiene panel (sesión viva), solo enfocarlo: reutilizar, no duplicar; si no, mostrarlo.
- * NO se usa terminal.peek primero (un overlay sobre la pestaña): el supervisor convive con
- * el resto y el reconciliador de bond-agents solo gestiona los terminales de los runs.
+ * ya tiene panel (sesión viva reutilizada), solo enfocarlo: reutilizar, no duplicar; si no,
+ * darle una pestaña propia (terminal.keep, place "tab"). NO se usa terminal.show (que
+ * sustituiría «por ahora» el panel que hubiera —el del ticket o de Gru—) ni terminal.peek
+ * (un overlay sobre la pestaña): el supervisor convive como pestaña propia y el
+ * reconciliador de bond-agents solo gestiona los terminales de los runs.
  */
 export function openSessionSteps(terminal, paneAddrs = []) {
   const addr = String(terminal ?? "");
   if (!addr) return [];
   if (paneAddrs.includes(addr)) return [{ cmd: "pane.focus", args: { terminal: addr } }];
-  return [
-    { cmd: "terminal.show", args: { terminal: addr } },
-    { cmd: "terminal.peek", args: { terminal: addr } },
-  ];
+  return [{ cmd: "terminal.keep", args: { terminal: addr, place: "tab" } }];
+}
+
+// ---- Rediseño supervisor-de-la-factoria (P3 del port): conversar desde la consola central -----
+// La sesión se reutiliza o se inicia bajo demanda; el terminal solo se coloca cuando está
+// LISTO (nunca éxito ficticio) y cambiar de vista durante el arranque prevalece sobre colocarlo.
+
+/** ¿La sesión está lista para escribir? Solo running con su terminal conocido. */
+export function sessionReady(session) {
+  const s = session && typeof session === "object" ? session : {};
+  return s.status === "running" && typeof s.terminal === "string" && Boolean(s.terminal.trim());
+}
+
+/**
+ * Qué hacer al pulsar «Supervisor» (o «Abrir sesión»): una decisión pura, testeable.
+ * - busy: hay una apertura en vuelo — ignorar (el doble clic no duplica nada);
+ * - disabled: el supervisor está desactivado — no se inicia (ni POST), se dice;
+ * - place: la sesión viva se reutiliza y solo se coloca su terminal;
+ * - start: arranque bajo demanda (POST /supervisor/session/start, idempotente).
+ */
+export function openPlan(ctx) {
+  const { settings, session, busy } = ctx ?? {};
+  if (busy) return { action: "ignore" };
+  if (settings && settings.enabled === false) return { action: "disabled" };
+  if (sessionReady(session)) return { action: "place" };
+  return { action: "start" };
+}
+
+/**
+ * ¿Se puede colocar el terminal de la sesión? Sin éxito ficticio: solo con la sesión lista
+ * (running + terminal), mientras el panel de Supervisor siga activo (shown) y la persona no
+ * haya cambiado de vista desde que pidió la apertura (viewSwitched: seleccionó otro ticket).
+ */
+export function placeAllowed(opts) {
+  const { session, shown, viewSwitched } = opts ?? {};
+  if (!sessionReady(session)) return false;
+  return shown !== false && viewSwitched !== true;
+}
+
+/**
+ * La selección del tablero que sirve de referencia para «la persona cambió de vista»: la
+ * capturada AL PULSAR (bond.supervisor.return.ticket), no la del momento de procesar la
+ * señal — así un ticket seleccionado antes de que el timer atienda la apertura también
+ * cuenta como cambio de vista. Sin captura (botón «Abrir sesión»), la selección actual.
+ */
+export function openReferenceTicket(returnState, currentSelection) {
+  if (returnState && typeof returnState === "object" && "ticket" in returnState) return returnState.ticket ?? null;
+  return currentSelection ?? null;
+}
+
+/**
+ * Los pasos de «Volver al trabajo»: volver al panel de Agentes del lateral y restaurar la
+ * disposición previa capturada al entrar — tamaños (consola oculta/visible, tablero) y el
+ * espacio y el panel previos (space.select + pane.focus). Ningún paso cierra terminales,
+ * pestañas ni espacios: solo select/focus/show/hide/resize. Basura o null → sin pasos.
+ */
+export function restoreSteps(ret) {
+  if (!ret || typeof ret !== "object") return [];
+  const steps = [{ cmd: "layout.select", args: { stack: "agents-body", child: "agents-panel" } }];
+  if (ret.consoleShown === false) steps.push({ cmd: "layout.hide", args: { id: "console" } });
+  const board = ret.board && typeof ret.board === "object" ? ret.board : null;
+  if (board && typeof board.px === "number") steps.push({ cmd: "layout.resize", args: { id: "board", px: board.px } });
+  else if (board && typeof board.weight === "number") steps.push({ cmd: "layout.resize", args: { id: "board", weight: board.weight } });
+  if (typeof ret.space === "string" && ret.space) steps.push({ cmd: "space.select", args: { id: ret.space } });
+  if (typeof ret.pane === "string" && ret.pane) steps.push({ cmd: "pane.focus", args: { pane: ret.pane } });
+  return steps;
 }
 
 /**

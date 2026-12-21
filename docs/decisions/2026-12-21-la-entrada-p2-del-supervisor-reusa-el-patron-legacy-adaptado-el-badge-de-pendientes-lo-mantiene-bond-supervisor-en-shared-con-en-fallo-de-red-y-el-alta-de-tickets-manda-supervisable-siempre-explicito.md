@@ -11,7 +11,7 @@ superseded_by: ""
 links:
   - "plan: docs/plans/2026-12-18-port-supervisor-bond-app-org.md"
   - "branch: plan/port-supervisor-bond-app-org-p2"
-  - "head: 7664b02"
+  - "head: 343cd77"
 ---
 
 

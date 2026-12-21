@@ -197,7 +197,12 @@ shown one's name. Bond ships one layout, `bond`: its title bar
 (`bond-titlebar`), the board of tickets and runs (`bond-board`), the console
 (`bond-tabs` over the active tab's panes, with `bond-pane` headers), the
 agents of each run (`bond-agents`) and the status bar (`bond-status`).
-Ajustes is the `bond-settings` overlay. The `bond-*` mods talk to the bond
+Ajustes is the `bond-settings` overlay. The title bar's «Supervisor» button
+opens the factory supervisor (`bond-supervisor`) in the agents sidebar — it
+talks from the central console, and its proposals (with «Go to ticket») are
+decided in that sidebar —; the board's new-ticket form carries a «Supervisable"
+check (ticked by default) saying whether the supervisor may help that ticket
+mechanically. The `bond-*` mods talk to the bond
 orchestrator's local API (`http://127.0.0.1:6969/api/v1`, token in
 `~/.bond-app/token`); without it the board says it can't connect.
 `bond` is also the fallback for a layout that can't load. The upstream

@@ -1,8 +1,9 @@
 // P2 del port del supervisor (plan 2026-12-18-port-supervisor-bond-app-org): la entrada
 // del supervisor en los mods del org.
 //
-// - bond-titlebar: el botón «Supervisor» junto a «Agentes» que abre el modo
-//   bond-supervisor con { view: "panel", auto: true }, y el badge de propuestas
+// - bond-titlebar: el botón «Supervisor» junto a «Agentes» —desde el rediseño (P3 del
+//   port) pide la apertura con la señal shared «bond.supervisor.open» (la conversación
+//   ocurre en la consola central; ya no hay diálogo modal)—, y el badge de propuestas
 //   pendientes sobre shared ("bond.supervisor_pending"): con fallo de red el mod del
 //   supervisor pone "?" y el badge pasa a «?» — nunca conserva un número rancio.
 // - bond-board: el check «Supervisable» del form de alta, marcado por defecto y
@@ -102,11 +103,20 @@ describe('i18n: the new supervisor keys exist in es and en with the same set and
 describe('bond-titlebar: the «Supervisor» button and the pending badge (source wiring)', () => {
   const src = fs.readFileSync(path.join(modsDir, 'bond-titlebar', 'main.js'), 'utf8');
 
-  it('opens bond-supervisor with { view: "panel", auto: true }, next to «Agentes»', () => {
+  it('asks bond-supervisor to open from the central console (no modal), next to «Agentes»', () => {
+    // Rediseño supervisor-de-la-factoria (P3 del port): el botón ya no abre un diálogo modal;
+    // captura la disposición previa, lleva el lateral al supervisor, revela la consola y pide
+    // la apertura con la señal shared (bond-supervisor la atiende una sola vez por valor).
     assert.match(src, /id\("bt-supervisor"\)/, 'the button has its id');
-    assert.match(src, /openOverlay\(\{ mod: "bond-supervisor", kind: "dialog", modal: true, width: 480, height: 0\.62, props: \{ view: "panel", auto: true \} \}\)/);
-    assert.ok(src.includes('this.panelButton("bt-agents"'), 'the Agentes button stays');
-    assert.ok(src.indexOf('this.panelButton("bt-agents"') < src.indexOf('.child(this.supervisorButton())'), 'Supervisor renders right after Agentes');
+    assert.ok(!/openOverlay\(\{ mod: "bond-supervisor"/.test(src), 'the supervisor modal is gone');
+    assert.match(src, /\.on_click\(\(\) => this\.openSupervisor\(\)\)/);
+    assert.match(src, /setShared\("bond\.supervisor\.return", captureReturnState\(/, 'the previous arrangement is captured for «← Volver»');
+    assert.match(src, /\["layout\.select", \{ stack: "agents-body", child: "supervisor-panel" \}\]/, 'the sidebar alternates to the supervisor');
+    assert.match(src, /\["layout\.show", \{ id: "console" \}\]/, 'the central console is revealed');
+    assert.match(src, /\["layout\.resize", \{ id: "board", px: 38 \}\]/, 'the board shrinks as in the session mode');
+    assert.match(src, /setShared\("bond\.supervisor\.open", Date\.now\(\)\)/, 'bond-supervisor is asked with a timestamp (double click dedupes by value)');
+    assert.ok(src.includes('this.agentsButton()'), 'the Agentes button stays');
+    assert.ok(src.indexOf('this.agentsButton()') < src.indexOf('.child(this.supervisorButton())'), 'Supervisor renders right after Agentes');
     assert.ok(fs.existsSync(path.join(modsDir, 'bond-titlebar', 'supervisor.svg')), 'the mod ships its own icon');
   });
 

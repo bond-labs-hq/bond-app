@@ -137,10 +137,18 @@ describe('bond-supervisor model (proposal queue, destructive flag, history)', ()
     assert.strictEqual(m.sessionTone('error'), 'error');
   });
 
-  it('the session opens like an agent terminal: focus when shown, else show/peek', () => {
+  it('the session opens like an agent terminal: focus when shown, else its own tab — never replacing the ticket panel', () => {
+    // Rediseño supervisor-de-la-factoria (P3 del port): la sesión viva se reutiliza (solo
+    // enfocar); sin panel, una pestaña propia (terminal.keep). Ni terminal.show (sustituiría
+    // «por ahora» el panel del ticket o de Gru) ni terminal.peek (overlay sobre la pestaña).
     assert.deepStrictEqual(m.openSessionSteps('sup', ['sup']), [{ cmd: 'pane.focus', args: { terminal: 'sup' } }]);
-    const steps = m.openSessionSteps('sup', ['other']);
-    assert.deepStrictEqual(steps.map((s: { cmd: string }) => s.cmd), ['terminal.show', 'terminal.peek']);
+    assert.deepStrictEqual(m.openSessionSteps('sup', ['other']), [{ cmd: 'terminal.keep', args: { terminal: 'sup', place: 'tab' } }]);
+    for (const steps of [m.openSessionSteps('sup', ['other']), m.openSessionSteps('sup', [])]) {
+      for (const s of steps) {
+        assert.ok(!['terminal.show', 'terminal.peek'].includes(s.cmd), `${s.cmd} no sustituye ni tapa el panel`);
+        assert.ok(!/kill|close/.test(s.cmd), `${s.cmd} no cierra nada`);
+      }
+    }
     assert.deepStrictEqual(m.openSessionSteps(''), []);
   });
 
@@ -170,9 +178,10 @@ describe('bond-supervisor model (factoría, reports, vigilia state)', () => {
       tickets: [{ id: 't-1', title: 'Una historia', supervisable: true }, { id: 't-2' }],
       stuck: [{ run_id: 'r-2', agent: 'claude', kind: 'timeout', reason: 'sin cambios' }, { agent: 'pi' }],
     });
+    // P3 del port: cada run lleva además su attention saneado (aquí, sin clasificación).
     assert.deepStrictEqual(f.runs, [
-      { id: 'r-1', ticket_id: 't-1', state: 'running', agent: 'pi', supervisable: true },
-      { id: 'r-2', ticket_id: '', state: '', agent: null, supervisable: false },
+      { id: 'r-1', ticket_id: 't-1', state: 'running', agent: 'pi', supervisable: true, attention: null },
+      { id: 'r-2', ticket_id: '', state: '', agent: null, supervisable: false, attention: null },
     ]);
     assert.deepStrictEqual(f.tickets, [
       { id: 't-1', title: 'Una historia', supervisable: true },
@@ -288,6 +297,8 @@ describe('bond-supervisor panel and settings (herdr-app check)', { skip: !hasHer
       ['this.factoria = null;', `this.factoria = ${JSON.stringify({ runs: [{ id: 'r-1', ticket_id: 't-1', state: 'running', agent: 'pi', supervisable: true }], tickets: [{ id: 't-1', title: 'Una historia', supervisable: true }], stuck: [{ run_id: 'r-8', agent: 'claude', kind: 'timeout', reason: 'sin cambios' }] })};`],
       ['this.reports = [];', `this.reports = ${JSON.stringify([{ id: 'rep-1', title: 'Digest de la noche', scope: 'vigilia', created_at: '2026-12-18T03:10:00Z', body: null }])};`],
       ['this.report = null;', `this.report = ${JSON.stringify({ id: 'rep-1', title: 'Digest de la noche', scope: 'vigilia', created_at: '2026-12-18T03:10:00Z', body: '# Digest\\n\\nTodo en orden.' })};`],
+      // Rediseño (P3 del port): el histórico nace plegado tras su título; se abre para verlo.
+      ['this.expanded = { historial: false, vigilia: false, factoria: false, informes: false };', 'this.expanded = { historial: true, vigilia: false, factoria: false, informes: false };'],
     ], { overlay: 'o1' }), true);
     assert.match(spec, /check passed/);
     // Session state and its terminal.

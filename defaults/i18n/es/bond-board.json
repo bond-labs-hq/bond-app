@@ -521,5 +521,9 @@
   "upgrade.keeps": "Se conservan /workspace (cambios sin commitear y worktrees) y las sesiones de los agentes. Si algo falla antes de completar el cambio, el contenedor anterior sigue intacto.",
   "upgrade.title": "Actualizar contenedor «{title}»",
   "upgrade.updating": "Actualizando…",
-  "vscode.open_failed": "No se pudo abrir 'code' (instala VS Code y la extensión Dev Containers). URI: {uri}"
+  "vscode.open_failed": "No se pudo abrir 'code' (instala VS Code y la extensión Dev Containers). URI: {uri}",
+  "goto.unchecked_title": "Ticket sin comprobar",
+  "goto.unchecked_body": "El tablero todavía no ha cargado; no se ha cambiado de vista. Reintenta desde el Supervisor.",
+  "goto.missing_title": "El ticket ya no existe",
+  "goto.missing_body": "«{id}» ya no está en el tablero: no se ha cambiado a otro ticket."
 }
