@@ -204,6 +204,10 @@ export default class BondBoard extends View {
       this.pickedIssue = null;
       this.carryBody = true; // lleva el cuerpo de la issue a la historia salvo que se desmarque
       this.bondify = true; // bondifica el repo si no lo está salvo que se desmarque (P4, D-U)
+      // Supervisor (plan 2026-12-18-port-supervisor P2): «Supervisable», marcado por
+      // defecto; la acción autónoma del supervisor (vigilia) solo toca tickets
+      // supervisables. Siempre viaja explícito en el body (el patrón de docker).
+      this.supervisable = true;
       // Options by ticket kind (decision 2026-11-27, the person's): a hub ticket comes with
       // «Login de Azure» (when there is a usable session), «Docker en el run», «Navegador del
       // host» and «Modo loop» ticked; a repo ticket only with «Bondificar». applyKindDefaults()
@@ -576,6 +580,7 @@ export default class BondBoard extends View {
           budget: v("budget"), timeout: v("timeout"), memory_gib: v("memory"),
           story: storyText.trim() ? storyText : this.pickedPr ? "" : undefined,
           bondify: this.bondify,
+          supervisable: this.supervisable,
           host: this.host && this.hostAvailable(),
           docker: this.docker,
           host_browser: this.hostBrowser,
@@ -592,6 +597,7 @@ export default class BondBoard extends View {
           // starts without it); nothing typed and no issue = undefined (legacy behaviour).
           story: storyText.trim() ? storyText : this.pickedIssue ? "" : undefined,
           bondify: this.bondify,
+          supervisable: this.supervisable,
           host: this.host && this.hostAvailable(),
           docker: this.docker,
           host_browser: this.hostBrowser,
@@ -1783,6 +1789,29 @@ export default class BondBoard extends View {
       .child(tr("bond-board.create.bondify"));
   }
 
+  /** «Supervisable» (plan 2026-12-18-port-supervisor P2): marcado por defecto y siempre
+   *  enviado explícito (validateNewTicket); los desmarcados quedan fuera de la acción
+   *  autónoma del supervisor (la vigilia los señala, no los toca). */
+  supervisableRow() {
+    const t = theme();
+    return v_flex().gap(2)
+      .child(h_flex()
+        .id("ticket-supervisable")
+        .gap(7).items_center().px(2).py(3).cursor_pointer()
+        .text_color(t.foreground).font_family(UI.fontSans).text_size(UI.text.small)
+        .on_click((_e, cx) => {
+          this.supervisable = !this.supervisable;
+          cx.notify();
+        })
+        .child(div().w(13).h(13).rounded(3).border_1()
+          .border_color(this.supervisable ? t.accent : t.border)
+          .bg(this.supervisable ? t.accent : t.input)
+          .child(div().text_size(10).text_center().text_color(t.chrome).child(this.supervisable ? "✓" : "")))
+        .child(tr("bond-board.create.supervisable")))
+      .when(this.supervisable, (el) => el.child(div().pl(22).text_size(UI.text.tiny).font_family(UI.fontSans).text_color(t.dim)
+        .child(tr("bond-board.create.supervisable.hint"))));
+  }
+
   /** «Sin contenedor»: a repo ticket for now; hubs come in the plan's second phase (F2). */
   hostAvailable() {
     return !this.loopAvailable();
@@ -2636,7 +2665,7 @@ export default class BondBoard extends View {
         : Input.new(this.fields.model).h(30).px(9).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12.5), e.model));
     }
     const onHostSummary = this.host && this.hostAvailable();
-    const summary = [...(onHostSummary ? [tr("bond-board.create.summary.host")] : []), this.bondify ? tr("bond-board.create.summary.bondify_yes") : tr("bond-board.create.summary.bondify_no"), ...(onHostSummary ? [] : [this.docker ? tr("bond-board.create.summary.docker_yes") : tr("bond-board.create.summary.docker_no")]), ...(this.hostBrowser && !onHostSummary ? [tr("bond-board.create.summary.host_browser")] : []), timeoutLabel(String(this.fields.timeout.value() ?? "").trim() || 0)];
+    const summary = [...(onHostSummary ? [tr("bond-board.create.summary.host")] : []), this.bondify ? tr("bond-board.create.summary.bondify_yes") : tr("bond-board.create.summary.bondify_no"), this.supervisable ? tr("bond-board.create.summary.supervisable_yes") : tr("bond-board.create.summary.supervisable_no"), ...(onHostSummary ? [] : [this.docker ? tr("bond-board.create.summary.docker_yes") : tr("bond-board.create.summary.docker_no")]), ...(this.hostBrowser && !onHostSummary ? [tr("bond-board.create.summary.host_browser")] : []), timeoutLabel(String(this.fields.timeout.value() ?? "").trim() || 0)];
     const memText = String(this.fields.memory.value() ?? "").trim();
     // The container's memory: nothing to cap without a container.
     if (memText && !onHostSummary) summary.push(tr("bond-board.create.summary.memory", { gib: memText }));
@@ -2647,7 +2676,7 @@ export default class BondBoard extends View {
       .when(!this.optionsOpen, (el) => el.child(div().text_size(UI.text.small).text_color(t.dim).child(summary.join(" · ")))));
     if (this.optionsOpen) {
       const onHost = this.host && this.hostAvailable();
-      const box = v_flex().gap(6).pl(14).child(this.hostRow()).child(this.bondifyRow())
+      const box = v_flex().gap(6).pl(14).child(this.hostRow()).child(this.bondifyRow()).child(this.supervisableRow())
         .when(!onHost, (el) => el.child(this.dockerRow()).child(this.hostBrowserRow()).child(this.compressRow()).child(this.azureLoginRow()))
         .when(onHost, (el) => el.child(div().id("ticket-host-off").pl(2).text_size(UI.text.tiny).font_family(UI.fontSans).text_color(t.dim)
           .child(tr("bond-board.create.host.not_applicable"))))

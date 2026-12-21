@@ -265,6 +265,36 @@ export default class BondTitlebar extends View {
     );
   }
 
+  /** El botón «Supervisor» (plan 2026-12-18-port-supervisor P2): abre el panel del
+   *  supervisor (bond-supervisor) con auto — arranca/reanuda su sesión hc — y anuncia las
+   *  propuestas pendientes con un badge sobre shared ("bond.supervisor_pending", que
+   *  bond-supervisor mantiene al leer GET /supervisor/actions). Con fallo de red ese mod
+   *  pone "?" (desconocido) y el badge pasa a «?»: nunca un número rancio. */
+  supervisorButton() {
+    const t = theme();
+    const raw = shared("bond.supervisor_pending");
+    const unknown = raw === "?";
+    const pending = Number(raw ?? 0);
+    const hasPending = !unknown && Number.isFinite(pending) && pending > 0;
+    return own(
+      h_flex().id("bt-supervisor").flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
+        .bg(t.raised).text_color(hasPending ? t.foreground : t.muted).border_1().border_color(hasPending ? t.accent : t.border)
+        .hover((s) => s.bg(t.hover).text_color(t.foreground))
+        .tooltip(unknown
+          ? tr("bond-titlebar.supervisor.tooltip_unknown")
+          : hasPending
+            ? tr("bond-titlebar.supervisor.pending", { count: pending })
+            : tr("bond-titlebar.supervisor.tooltip"))
+        .on_click(() => openOverlay({ mod: "bond-supervisor", kind: "dialog", modal: true, width: 480, height: 0.62, props: { view: "panel", auto: true } }))
+        .text_size(UI.text.small).font_family(UI.fontSans).font_medium()
+        .child(svg(`${ICONS}/supervisor.svg`).size(13))
+        .child(tr("bond-titlebar.supervisor"))
+        .when(unknown || hasPending, (el) => el.child(div().id("bt-supervisor-badge").flex_none().min_w(16).h(16).px(4).items_center().justify_center().rounded(8)
+          .bg(unknown ? t.muted : t.blocked).text_color(t.chrome).text_size(9.5).font_semibold()
+          .child(unknown ? "?" : String(pending)))),
+    );
+  }
+
   /** The «⋯» menu: what hangs from the title bar besides tickets (hub, catalog, look). */
   renderMenu() {
     const t = theme();
@@ -549,6 +579,9 @@ export default class BondTitlebar extends View {
           .child(this.settingsButton())
           // Agentes button (keeps layout.toggle agents)
           .child(this.panelButton("bt-agents", "agents", tr("bond-titlebar.agents"), "agents"))
+          // Supervisor (plan 2026-12-18-port-supervisor P2): abre el modo bond-supervisor
+          // ({ view: "panel", auto: true }) junto a «Agentes».
+          .child(this.supervisorButton())
       )
       // Window buttons
       .when(Boolean(w.buttons), (el) => el.child(

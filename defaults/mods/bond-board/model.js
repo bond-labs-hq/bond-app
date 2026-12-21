@@ -562,6 +562,11 @@ export function validateNewTicket(form) {
   if (onHost) body.host = true;
   // «Docker en el run»: on unless unticked (decision 2026-11-25); always sent explicitly.
   body.docker = !onHost && f.docker !== false;
+  // «Supervisable» (plan 2026-12-18-port-supervisor P2): on unless unticked (the form's check
+  // goes marked by default); always sent explicitly, como docker (contrato: Ticket.supervisable
+  // default true). La acción autónoma del supervisor (vigilia) solo toca mecánicamente los
+  // supervisables; los demás, los informa/señala.
+  body.supervisable = f.supervisable !== false;
   // «Navegador del host»: only when ticked (the agents drive a Chrome of this machine).
   if (!onHost && f.host_browser === true) body.host_browser = true;
   // «Comprimir contexto (headroom)»: only when ticked (pi's own providers through headroom).

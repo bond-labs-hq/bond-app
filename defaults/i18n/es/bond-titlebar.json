@@ -51,5 +51,10 @@
   "tickets_one": "{count} ticket",
   "tickets_other": "{count} tickets",
   "cost": "Gasto:",
-  "new_ticket": "+ Nuevo ticket"
+  "new_ticket": "+ Nuevo ticket",
+  "supervisor": "Supervisor",
+  "supervisor.tooltip": "Supervisor: supervisión y ayuda de la factoría",
+  "supervisor.tooltip_unknown": "Supervisor: no se pudo comprobar si hay propuestas pendientes",
+  "supervisor.pending_one": "Supervisor: {count} propuesta pendiente de autorización",
+  "supervisor.pending_other": "Supervisor: {count} propuestas pendientes de autorización"
 }

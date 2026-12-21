@@ -816,7 +816,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     assert.ok(plain.includes('Story (what the agent reads; editable)') && plain.includes("the repo need not be the issue's"));
     assert.ok(!plain.includes('Descripción') && !plain.includes('Encargo') && !plain.includes('Verificación'), 'campos fuera');
     assert.ok(plain.includes('Model') && !plain.includes('USD cap'), 'modelo para pi; tope USD oculto sin costes');
-    assert.ok(!plain.includes('ticket-docker') && plain.includes('bondify yes · Docker no · no timeout'), 'opciones plegadas con su resumen (un repo: solo Bondificar, decisión 2026-11-27)');
+    assert.ok(!plain.includes('ticket-docker') && plain.includes('bondify yes · supervisable yes · Docker no · no timeout'), 'opciones plegadas con su resumen (un repo: Bondificar y Supervisable por defecto)');
     assert.ok(plain.includes('no repo chosen') && plain.includes("Ready: it doesn't start until you launch it"));
 
     // 2. Issues de GitHub asignadas en la lista; elegida, se pliega y precarga su repo (cambiable).

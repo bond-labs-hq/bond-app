@@ -51,5 +51,10 @@
   "tickets_one": "{count} ticket",
   "tickets_other": "{count} tickets",
   "cost": "Spend:",
-  "new_ticket": "+ New ticket"
+  "new_ticket": "+ New ticket",
+  "supervisor": "Supervisor",
+  "supervisor.tooltip": "Supervisor: supervision and help for the factory",
+  "supervisor.tooltip_unknown": "Supervisor: couldn't check whether proposals are pending",
+  "supervisor.pending_one": "Supervisor: {count} proposal awaiting approval",
+  "supervisor.pending_other": "Supervisor: {count} proposals awaiting approval"
 }
