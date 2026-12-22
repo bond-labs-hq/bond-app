@@ -45,6 +45,7 @@ const REFRESH_KEY = "bond.board.refresh";
 const FILTER_KEY = "bond.board.filter";
 const SELECTED_RUN_KEY = "bond.selected_run";
 const SELECTED_TICKET_KEY = "bond.selected_ticket";
+const HIDDEN_KEY = "bond.agents.hidden";
 // «Ir al ticket» desde la cola de propuestas del Supervisor (bond-supervisor): el Supervisor
 // pide la navegación con un timestamp en shared; el tablero (dueño del dato run→espacio) la
 // atiende una sola vez por valor. La señal se reclama en goto_handled ANTES de procesarla: el
@@ -431,10 +432,9 @@ export default class BondBoard extends View {
 
   /**
    * Atiende «ir al ticket» desde la cola de propuestas del Supervisor. Con el tablero cargado:
-   * si el ticket existe, se abre con la navegación normal (selectCard: espacio del run,
-   * consola, selección — sin mensajes ni aprobaciones); si ya no existe, se dice y NO se
-   * cambia a otro ticket. Sin carga (red caída o primer arranque) se dice «no se pudo
-   * comprobar»: no se dice «ya no existe» sin saberlo.
+   * abre la sesión del ticket si tiene terminal. Si falta el ticket o la terminal,
+   * avisa sin salir del Supervisor. Si el tablero aún no ha cargado, avisa de que
+   * no se pudo comprobar el estado del ticket.
    */
   handleGotoTicket(ticketId, cx) {
     const id = typeof ticketId === "string" && ticketId ? ticketId : "";
@@ -449,7 +449,11 @@ export default class BondBoard extends View {
       return;
     }
     const card = buildCards(this.tickets, this.runs, this.agentStatus).find((c) => c.id === id);
-    if (card) this.selectCard(card, cx);
+    if (!card?.canOpen) {
+      notify({ title: tr("bond-board.goto.unavailable_title"), body: tr("bond-board.goto.unavailable_body", { id }), level: "info" });
+      return;
+    }
+    this.selectCard(card, cx);
   }
 
   // W-P2: first launch — GET /setup says the orchestrator is not configured and the
@@ -1206,7 +1210,8 @@ export default class BondBoard extends View {
   }
 
   selectCard(card, cx) {
-    if (shared(RETURN_KEY)) {
+    const fromSupervisor = Boolean(shared(RETURN_KEY));
+    if (fromSupervisor) {
       this.endSupervisorVisit();
       if (!card.run) this.backToKanban();
     }
@@ -1233,6 +1238,19 @@ export default class BondBoard extends View {
     try {
       run("layout.resize", { id: "board", px: 38 });
     } catch {}
+    if (fromSupervisor && card.terminal) {
+      // The supervisor can be the active tab in the ticket's own space.
+      // Selecting that space alone would keep showing the supervisor.
+      const hidden = shared(HIDDEN_KEY);
+      if (Array.isArray(hidden) && hidden.includes(card.terminal)) {
+        setShared(HIDDEN_KEY, hidden.filter((addr) => addr !== card.terminal));
+      }
+      if ((panes() ?? []).some((pane) => pane.terminal === card.terminal)) {
+        run("pane.focus", { terminal: card.terminal });
+        if (cx) cx.notify();
+        return;
+      }
+    }
     const sp = this.spaceForCard(card);
     if (sp) {
       if (card.title && sp.name !== card.title) {

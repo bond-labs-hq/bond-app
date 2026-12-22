@@ -560,7 +560,7 @@ describe('el lateral del supervisor (herdr-app check)', { skip: !hasHerdrApp() &
   });
 });
 describe('return from the supervisor', () => {
-  async function visit() {
+  async function visit(paneList: Array<{terminal: string}> = []) {
     const model = await import(path.join(modsDir, 'bond-board', 'model.js'));
     const origin = { at: 41, ticket: 't', run: 'r', consoleShown: true, mainShown: false,
       agentsShown: false, board: { px: 84 }, space: 's', tab: 'a', pane: 'p' };
@@ -570,13 +570,13 @@ describe('return from the supervisor', () => {
     const host = {
       shared: (key: string) => structuredClone(state.get(key)),
       setShared: (key: string, value: unknown) => state.set(key, structuredClone(value)),
-      spaces: () => [{ id: 's' }], run: (cmd: string, args: any) => steps.push([cmd, args]),
+      panes: () => paneList, spaces: () => [{ id: 's' }], run: (cmd: string, args: any) => steps.push([cmd, args]),
       notify: (n: unknown) => notices.push(n), tr: enT,
     };
     const board = loadView('bond-board', { ...model, ...host });
     board.loaded = true;
     board.tickets = [{ id: 't' }, { id: 'next' }];
-    board.runs = [{ id: 'r', ticket_id: 't' }, { id: 'new', ticket_id: 'next' }];
+    board.runs = [{ id: 'r', ticket_id: 't' }, { id: 'new', ticket_id: 'next', state: 'running', hc_terminal: 'm/t1', hc_machine: 'm' }];
     const cards = model.buildCards(board.tickets, board.runs);
     return { board, state, steps, notices, cards, host };
   }
@@ -626,6 +626,41 @@ describe('return from the supervisor', () => {
     assert.strictEqual(state.get('bond.supervisor.return'), null);
     assert.strictEqual(state.get('bond.selected_ticket'), 'next');
     assert.strictEqual(state.get('bond.selected_run'), 'new');
+  });
+
+  for (const terminal of ['m/t1', 't1']) it(`Go to ticket focuses ${terminal} even when the supervisor shares its space`, async () => {
+    const { board, state, steps, cards } = await visit([{ terminal: 'supervisor' }, { terminal }]);
+    board.runs[1].hc_terminal = terminal;
+    if (terminal === 't1') delete board.runs[1].hc_machine;
+    state.set('bond.supervisor.goto', { at: 44, ticket: 'next' });
+    board.supervisorNavigation(cards);
+    board.supervisorNavigation(cards);
+    assert.deepStrictEqual(steps.filter(([cmd]) => !cmd.startsWith('layout.')), [
+      ['pane.focus', { terminal }],
+    ]);
+    assert.strictEqual(state.get('bond.selected_run'), 'new');
+    assert.strictEqual(state.get('bond.supervisor.return'), null);
+  });
+
+  it('Go to ticket restores only the requested hidden terminal and leaves placement to the agents panel', async () => {
+    const { board, state, steps, cards } = await visit();
+    state.set('bond.agents.hidden', ['m/t1', 'm/t2']);
+    state.set('bond.supervisor.goto', { at: 45, ticket: 'next' });
+    board.supervisorNavigation(cards);
+    assert.deepStrictEqual(state.get('bond.agents.hidden'), ['m/t2']);
+    assert.strictEqual(steps.filter(([cmd]) => cmd === 'space.new').length, 1);
+  });
+
+  it('stays on the supervisor without launching anything if a ticket has no terminal', async () => {
+    const { board, state, steps, notices, cards } = await visit();
+    board.runs[1].hc_terminal = null;
+    state.set('bond.supervisor.goto', { at: 46, ticket: 'next' });
+    board.supervisorNavigation(cards);
+    board.supervisorNavigation(cards);
+    assert.deepStrictEqual(steps, []);
+    assert.strictEqual(notices.length, 1);
+    assert.match(notices[0].body, /next.*terminal/);
+    assert.ok(state.get('bond.supervisor.return'));
   });
 
   it('a delayed session cannot steal focus after returning', async () => {

@@ -38,6 +38,10 @@ move between controls. Enter or Space activates a focused button.
 Long result lists in ticket, hub and catalog forms have page controls
 above the results, including **Last** to jump to the end.
 
+In Supervisor, **Go to ticket** focuses the ticket's terminal, even when
+both tabs share a space. If the ticket has no terminal available, Supervisor
+stays open and explains why. **Back to ticket** restores the original view.
+
 ## Two programs
 
 - **`bond-app`**, the window: spaces, tabs, layouts, panels.

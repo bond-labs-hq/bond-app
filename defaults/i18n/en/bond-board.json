@@ -537,6 +537,8 @@
   "vscode.open_failed": "Couldn't open 'code' (install VS Code and the Dev Containers extension). URI: {uri}",
   "goto.unchecked_title": "Ticket unchecked",
   "goto.unchecked_body": "The board hasn't loaded yet; the view hasn't changed. Retry from the Supervisor.",
+  "goto.unavailable_title": "Terminal unavailable",
+  "goto.unavailable_body": "Ticket “{id}” has no terminal available. Check its status on the board or try again later.",
   "goto.missing_title": "The ticket no longer exists",
   "goto.missing_body": "«{id}» is no longer on the board: no other ticket was opened."
 }
