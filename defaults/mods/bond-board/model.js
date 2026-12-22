@@ -1,3 +1,4 @@
+import { relationships, needsReply } from "./graph.js";
 // bond-board: the board's data model. Pure JavaScript with no herdr or gpui imports, so
 // Node tests can import it (tests/ui). The view (main.js) only draws what this returns.
 
@@ -242,7 +243,10 @@ export function gotoResolution(loaded, ticketIds, ticketId) {
  */
 export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
   const latest = latestRuns(runs);
+  const links = relationships(tickets ?? []);
   return (tickets ?? []).map((t) => {
+    const link = links.get(t.id);
+    const pending = link.waitingFor.length > 0;
     const run = latest.get(t.id) ?? null;
     const active = Boolean(run && ACTIVE_STATES.includes(run.state));
     const status = active ? run.state : t.status;
@@ -251,6 +255,10 @@ export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
     const terminal = active && run.hc_terminal ? run.hc_terminal : null;
     const hcInfo = terminal ? agentStatus[terminal] ?? null : null;
     const hub = hubInfo(t, run);
+    const agent = run?.agent_override || t.agent || "pi";
+    const reply = needsReply(run);
+    const owner = reply && /^Esperando respuesta:/i.test(run.failure_reason)
+      ? run.failure_reason.slice(run.failure_reason.indexOf(":") + 1).trim() || agent : agent;
     const analysis = analysisInfo(run);
     const destinations = hubPushDestinations(t, run);
     const hubBlocked = Boolean(run && run.state === "blocked" && run.failure_reason === "hub_incomplete");
@@ -270,6 +278,9 @@ export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
     const canShell = isLive && Boolean(run?.hc_machine || containerName);
     return {
       id: t.id,
+      ...link,
+      needsReply: reply,
+      owner,
       title: t.title,
       hostPath: t.host_path ?? null,
       repo: hub ? `${hub.label} · ${hub.repos.length} repos` : shortRepo(t.repo_url),
@@ -278,14 +289,14 @@ export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
       destinations,
       deliveries: repoDeliveries(run),
       branch: t.host_path ? null : t.target_branch || `feat/${t.id}`,
-      agent: t.agent || "pi",
+      agent,
       status,
       // P6 filters: every repo the ticket touches as `org/name` (its repo, its list, its
       // hub), and every agent it runs (the ticket's and each repo's).
       repoKeys: repoKeysOf(t),
-      agents: [...new Set([t?.agent || "pi", ...(t?.repos ?? []).map((r) => r?.agent).filter(Boolean)])],
+      agents: [...new Set([agent, owner, t?.agent || "pi", ...(t?.repos ?? []).map((r) => r?.agent).filter(Boolean)])],
       // P7: the 5 board columns (ready, running, waiting, finished, error)
-      column: cardColumn(status, run, hcInfo),
+      column: pending && status === "ready" ? "waiting" : cardColumn(status, run, hcInfo),
       story: t.story ?? null,
       issueUrl: t.issue_url ?? null,
       repoUrl: t.repo_url ?? null,
@@ -298,7 +309,7 @@ export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
       timeoutMinutes: Number(t.timeout_minutes || 0),
       terminal,
       agentState: agentStateLabel(run, hcInfo),
-      canLaunch: !run || run.state === "ready" || run.state === "failed",
+      canLaunch: !pending && (!run || run.state === "ready" || run.state === "failed"),
       canCancel: Boolean(run && ["queued", "analyzing", "running", "verifying", "waiting", "blocked"].includes(run.state)),
       canDelete: true,
       canOpen: Boolean(terminal) && run.state !== "queued",
@@ -383,7 +394,8 @@ export function agentStateLabel(run, hcInfo) {
 export function groupByColumn(cards) {
   return COLUMNS.map((c) => ({
     ...c,
-    cards: (cards ?? []).filter((card) => card.column === c.id || (!card.column && c.states.includes(card.status))),
+    cards: (cards ?? []).filter((card) => card.column === c.id || (!card.column && c.states.includes(card.status)))
+      .sort((a, b) => Number(Boolean(b.needsReply)) - Number(Boolean(a.needsReply))),
   }));
 }
 
@@ -527,7 +539,7 @@ export function filterCards(cards, filter) {
     if (repo && !(c.repoKeys ?? []).includes(repo)) return false;
     if (agent && !(c.agents ?? [c.agent]).includes(agent)) return false;
     if (text) {
-      const hay = [c.title, c.repo, c.branch, c.agent, ...(c.hub?.repos ?? [])].join(" ").toLowerCase();
+      const hay = [c.title, c.id, c.repo, c.branch, c.agent, c.owner, ...(c.hub?.repos ?? [])].join(" ").toLowerCase();
       if (!hay.includes(text)) return false;
     }
     return true;
@@ -589,6 +601,18 @@ export function validateNewTicket(form) {
   const timeout = timeoutText === "" ? 0 : Number(timeoutText);
   if (!Number.isInteger(timeout) || timeout < 0 || timeout > 1440) errors.timeout = tr("create.error.timeout");
   else body.timeout_minutes = timeout;
+
+  // Loop is opt-in. The same limits apply to local workspaces and hubs.
+  if (f.loop) {
+    const hub = f.mode === "hub" || f.mode === "list" || Boolean(f.is_hub || f.hub_url);
+    if (f.kind !== "folder" && f.host !== true && !hub) errors.loop = tr("create.error.loop_hub");
+    else if (f.loop_unlimited) body.loop = { enabled: true, max_iterations: null };
+    else {
+      const n = Number(String(f.loop_max ?? "").trim());
+      if (!Number.isInteger(n) || n < 1 || n > 1000) errors.loop = tr("create.error.loop_iterations");
+      else body.loop = { enabled: true, max_iterations: n };
+    }
+  }
 
   // A folder uses the existing checkout. Only shared fields and host_path can travel.
   if (f.kind === "folder") {
@@ -722,21 +746,6 @@ export function validateNewTicket(form) {
       errors.issue = tr("create.error.issue");
     } else {
       body.issue_url = issueUrl;
-    }
-  }
-
-  // LOOP P1 (issue #2): «Modo loop», hub tickets only (v1, D7). Iterations 1-1000, or
-  // «sin límite» (null). Not sent at all when off: the API keeps it disabled.
-  if (f.loop) {
-    const isHub = mode === "hub" || mode === "list" || Boolean(f.is_hub) || Boolean(f.hub_url);
-    if (!isHub) {
-      errors.loop = tr("create.error.loop_hub");
-    } else if (f.loop_unlimited) {
-      body.loop = { enabled: true, max_iterations: null };
-    } else {
-      const n = Number(String(f.loop_max ?? "").trim());
-      if (!Number.isInteger(n) || n < 1 || n > 1000) errors.loop = tr("create.error.loop_iterations");
-      else body.loop = { enabled: true, max_iterations: n };
     }
   }
 

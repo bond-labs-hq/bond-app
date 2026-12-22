@@ -125,6 +125,7 @@ describe('«Modo loop» in the new-ticket form (LOOP P1)', () => {
   it('sends loop only when ticked, on a hub, with its iterations or «sin límite»', async () => {
     const hub = { title: 't', agent: 'pi', budget: '1', timeout: '0', mode: 'hub', hub: 'https://github.com/o/hub' };
     const repo = { title: 't', agent: 'pi', budget: '1', timeout: '0', mode: 'repo', repo: 'https://github.com/o/r.git' };
+    assert.deepEqual(board.validateNewTicket({ ...repo, host: true, loop: true, loop_unlimited: true }).body.loop, { enabled: true, max_iterations: null });
     assert.strictEqual(board.validateNewTicket(hub).body.loop, undefined, 'unticked: not sent');
     assert.deepStrictEqual(board.validateNewTicket({ ...hub, loop: true, loop_max: '12' }).body.loop, { enabled: true, max_iterations: 12 });
     assert.deepStrictEqual(board.validateNewTicket({ ...hub, loop: true, loop_max: 'x', loop_unlimited: true }).body.loop, { enabled: true, max_iterations: null });
@@ -469,6 +470,30 @@ describe('Local folder tickets', () => {
       }
     });
   }
+
+  it('submits a folder loop only on request, preserving its limit across type changes', async () => {
+    const { form, cx, posts, settle } = dialog('create-dockerless');
+    form.fields.title.set_value('Loop');
+    form.fields.hostPath.set_value(directory);
+    assert.equal(form.loopAvailable(), true);
+    assert.equal(form.loop, false);
+    form.loop = true;
+    form.loopTouched = true;
+    form.fields.loopMax.set_value('0');
+    form.create(cx);
+    assert.match(form.errors.loop, /1 to 1000/);
+    form.fields.loopMax.set_value('3');
+    form.changeKind('scratch', cx);
+    assert.equal(form.loop, false);
+    form.host = true;
+    assert.equal(form.hostAvailable(), true);
+    assert.equal(form.loopAvailable(), true);
+    form.changeKind('folder', cx);
+    form.create(cx);
+    await settle();
+    assert.deepEqual(posts[0].loop, { enabled: true, max_iterations: 3 });
+    assert.equal(posts[0].host, undefined);
+  });
 
   it('blocks invalid submissions, focuses a rejected path and retries without losing the draft', async () => {
     const { form, cx, posts, focus, settle } = dialog('create-dockerless', true);

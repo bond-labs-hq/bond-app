@@ -8,6 +8,6 @@ export function loadView(name: string, imports: Record<string, unknown>) {
   const view = /export default class (\w+) extends View/.exec(source)![1];
   const body = source.replace(/^import \{[^}]*\} from "[^"]+";$/gm, '')
     .replace(/^export (default )?/gm, '');
-  const bindings = { View: class {}, hubNewMethods: {}, ...imports };
+  const bindings = { View: class {}, hubNewMethods: {}, mapMethods: {}, ...imports };
   return new Function(...Object.keys(bindings), body + '\nreturn new ' + view + '();')(...Object.values(bindings));
 }

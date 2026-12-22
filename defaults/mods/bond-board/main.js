@@ -1,7 +1,7 @@
 // bond-board: bond-app's tickets by status column (P3, D19). Polls the orchestrator API
 // every 3 s; a card's buttons launch (after a confirmation with the estimated cost) or
-// cancel its run; clicking the card of a running run opens the agent's terminal inside
-// its container (an hc terminal reached by docker exec) with terminal.peek.
+// cancel its run. Selecting a card previews its details in the agents sidebar.
+// A second click or the sidebar opens the session. Map navigation is read-only.
 //
 // P4: «Entregar…» on a running card verifies, commits, pushes `feat/<ticket>` and opens
 // the PR; a Blocked card shows why and offers «Desbloquear…», a message to the agent
@@ -32,6 +32,7 @@ import {
   gotoResolution, restoreSteps,
 } from "./model.js";
 import { stateColor, UI, settingsOverlay, createOverlay, markColor, focusable } from "./brand.js";
+import { mapMethods } from "./map-view.js";
 import { hubNewMethods } from "./hub-new.js";
 
 // The model's texts (column names, errors, the hub plan…) in Bond's language.
@@ -86,7 +87,18 @@ export default class BondBoard extends View {
     this.error = null;
     this.handle = cx.focus_handle();
     if (p.overlay) this.handle.focus();
+    if (this.view === "links") {
+      this.initLinks(cx, p);
+      return;
+    }
     if (this.view === "board") {
+      this.mapOpen = false;
+      this.mapZoom = 1;
+      this.lanePages = {};
+      this.laneScroll = new Map(COLUMNS.map(c => [c.id, ScrollHandle.new()]));
+      this.boardScroll = ScrollHandle.new();
+      setShared("bond.board.inspect", null);
+      setShared("bond.board.request", null);
       // Shared values survive a restart, the board's session selection does not.
       this.endSupervisorVisit();
       setShared(SELECTED_RUN_KEY, null);
@@ -208,13 +220,28 @@ export default class BondBoard extends View {
           cx.notify();
         });
       }
-      // LOOP P1: «Modo loop» (hub only): off; iterations from Ajustes, or «sin límite».
+      // LOOP P1: «Modo loop»: off; iterations from Ajustes, or «sin límite».
       this.loop = false;
       this.loopUnlimited = false;
+      this.leadModel = InputState.new({ placeholder: tr("bond-board.create.loop.lead") });
+      this.leadModel.on("change", () => { this.leadTouched = true; });
+      cx.spawn(async cx => {
+        try {
+          const team = await api("/settings/loop/team");
+          if (team?.lead?.agent && !this.agentTouched) {
+            this.loopLead = team.lead;
+            if (!this.leadTouched) this.leadModel.set_value(team.lead.model ?? "");
+            cx.notify();
+          }
+        } catch {}
+      });
       cx.spawn(async (cx) => {
         try {
           const d = await api("/settings/loop");
-          if (Number.isInteger(d?.max_iterations)) this.fields.loopMax.set_value(String(d.max_iterations));
+          if (Number.isInteger(d?.max_iterations)) {
+            this.defaultLoopMax = String(d.max_iterations);
+            if (!this.loopTouched) this.fields.loopMax.set_value(this.defaultLoopMax);
+          }
         } catch {}
         cx.notify();
       });
@@ -658,6 +685,7 @@ export default class BondBoard extends View {
     const v = (k) => this.fields[k].value();
     const common = {
       title: v("title"), agent: this.agent, timeout: v("timeout"), supervisable: this.supervisable,
+      loop: this.loop && this.loopAvailable(), loop_max: v("loopMax"), loop_unlimited: this.loopUnlimited,
     };
     const check = validateNewTicket(this.createKind === "folder"
       ? { ...common, kind: "folder", host_path: v("hostPath"), story: this.story.value() }
@@ -669,13 +697,17 @@ export default class BondBoard extends View {
       cx.notify();
       return;
     }
+    if (check.body.loop?.enabled && this.leadModel?.value().trim() && this.agent !== "agy") {
+      check.body.model = this.leadModel.value().trim();
+    }
+    if (this.choices?.size) check.body.depends_on = [...this.choices];
     this.saveTicket(check.body, cx);
   }
 
   repoTicketFields(v) {
     let modelVal = null;
     const onHost = this.host && this.hostAvailable();
-    if (this.agent === "pi" && !onHost) {
+    if (this.agent === "pi" && !onHost && !(this.loop && this.loopAvailable())) {
       const models = Array.isArray(this.setup?.models) ? this.setup.models : [];
       if (models.length > 0) {
         modelVal = this.selectedModel || null;
@@ -703,7 +735,6 @@ export default class BondBoard extends View {
       compress_context: this.compressContext && compressApplies(this.agent, this.headroomPi).applies,
       azure_login: this.azureLoginOn && Boolean(this.azureSession?.configured),
       azure_subscription: azureChoices(this.azureSession, this.azureTenantSel ?? null, this.azureSub ?? null).subscription,
-      loop: this.loop && this.loopAvailable(), loop_max: v("loopMax"), loop_unlimited: this.loopUnlimited,
     };
   }
 
@@ -1110,6 +1141,10 @@ export default class BondBoard extends View {
   }
 
   openDelete(card) {
+    if (!card.accepted && card.next?.length) {
+      notify({ title: tr("bond-board.map.blocks", { count: card.next.length }), body: tr("bond-board.map.unlink"), level: "warning" });
+      return;
+    }
     openOverlay({
       mod: "bond-board", kind: "dialog", modal: true, width: 480,
       props: { view: "delete", ticketId: card.id, title: card.title, status: card.status, column: card.column, machine: card.run?.hc_machine },
@@ -1124,6 +1159,8 @@ export default class BondBoard extends View {
     cx.notify();
     cx.spawn(async (cx) => {
       try {
+        // A newer dependency can veto deletion. Leave the session untouched on refusal.
+        await deleteTicket(api, p.ticketId, force);
         if (p.machine) {
           try {
             const list = spaces() ?? [];
@@ -1131,14 +1168,15 @@ export default class BondBoard extends View {
             for (const sp of list.filter((s) => s.machine === p.machine)) run("space.close", { id: sp.id, confirmed: true });
           } catch {}
         }
-        await deleteTicket(api, p.ticketId, force);
         notify({ title: tr("bond-board.toast.deleted"), body: p.title, level: "info" });
         setShared(REFRESH_KEY, Date.now());
         closeOverlay(p.overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
         this.busy = false;
-        if (this.preview) {
+        if (this.error === "Remove pending dependencies before deleting this ticket") {
+          this.error = tr("bond-board.map.unlink");
+        } else if (this.preview) {
           this.preview.requires_force = true;
           if (!this.preview.remote_branches || this.preview.remote_branches.length === 0) {
             this.preview.remote_branches = [{ branch: p.branch || tr("bond-board.delete.remote_branch"), exists: true, merged: false }];
@@ -1198,6 +1236,7 @@ export default class BondBoard extends View {
     this.endSupervisorVisit();
     this.boardMode = "kanban";
     this.selectedCardId = null;
+    setShared("bond.board.inspect", this.inspected ?? null);
     setShared(SELECTED_RUN_KEY, null);
     setShared(SELECTED_TICKET_KEY, null);
     try {
@@ -1210,6 +1249,11 @@ export default class BondBoard extends View {
   }
 
   selectCard(card, cx) {
+    if (!card.run && card.waitingFor?.length) {
+      this.inspect(card, cx);
+      return;
+    }
+    setShared("bond.board.inspect", null);
     const fromSupervisor = Boolean(shared(RETURN_KEY));
     if (fromSupervisor) {
       this.endSupervisorVisit();
@@ -1220,6 +1264,7 @@ export default class BondBoard extends View {
     // el clic abre el lanzador, que es la acción de un Ready (D4).
     if (!card.run) {
       this.selectedCardId = card.id;
+      setShared("bond.board.inspect", this.inspected ?? null);
       setShared(SELECTED_TICKET_KEY, card.id);
       if (cx) cx.notify();
       this.openLaunch(card);
@@ -1376,15 +1421,23 @@ export default class BondBoard extends View {
       .child(String(text));
   }
 
+  avatar(card) {
+    const t = theme();
+    const kind = card.agent === "agy" ? "antigravity" : card.agent;
+    const icon = "icons/" + kind + ".svg";
+    const picture = ["pi", "copilot", "opencode"].includes(kind) ? svg(icon).size(14).text_color(t.accent)
+      : ["claude", "codex", "antigravity", "crush"].includes(kind) ? image(icon).w(14).h(14)
+      : String(card.owner || kind).slice(0, 2).toUpperCase();
+    return h_flex().size(22).flex_none().rounded(8).bg(t.raised).items_center().justify_center()
+      .text_size(10).font_bold().text_color(t.accent).child(picture);
+  }
+
   card(card) {
     const t = theme();
     const mono = (el) => el.font_family("JetBrains Mono");
     const color = stateColor(t, card.column);
-    const isSelected = this.selectedCardId === card.id;
-    // The state's color goes on the card's border for the columns that ask for attention
-    // (running, waiting, error); ready and finished stay neutral.
-    const attention = ["running", "waiting", "error"].includes(card.column) || card.status === "waiting";
-    const cardBorder = isSelected ? t.ring : (attention ? color : t.border);
+    const isSelected = (this.inspected ?? this.selectedCardId) === card.id;
+    const cardBorder = isSelected ? t.accent : card.column === "error" ? color : t.border;
     const hovered = this.hoveredCard === card.id;
     const action = this.primaryAction(card);
     const chip = issueChip(card.issueUrl, card.repoKeys?.[0]);
@@ -1393,11 +1446,13 @@ export default class BondBoard extends View {
     const hubRepos = card.hub ? cleanRepoChips(Array.isArray(card.hub.repos) ? card.hub.repos : [], hubLabel) : [];
     const money = card.run ? `$${(card.costUsd || 0).toFixed(2)}` : "$0.00";
 
-    const body = v_flex().flex_1().min_w(0).p(8).gap(5)
-      // 1. State, issue and, on hover, the state's main action; «⋯» always.
+    const body = v_flex().flex_1().min_w(0).p(11).gap(7).font_family(UI.fontSans)
       .child(h_flex().items_center().gap(4).min_w(0)
-        .child(mono(div().min_w(0).truncate().px(6).py(1).rounded(UI.radius).bg(t.raised).border_1().border_color(color)
-          .text_size(UI.text.tiny).font_semibold().text_color(color)).child(spanishStateLabel(card.column, card.status)))
+        .child(focusable(div().id("inspect-" + card.id), t).min_w(0).truncate()
+          .text_size(UI.text.small).text_color(t.muted).cursor_pointer().tooltip(tr("bond-board.map.detail"))
+          .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+          .on_click((_e, cx) => { cx.stop_propagation(); this.inspect(card, cx); })
+          .child(card.id.replace(/^ticket-/, "#")))
         // Without a container (a host folder or a clone per run): said at a glance, like the state.
         .when(Boolean(card.host), (el) => el.child(this.dockerlessChip(card, t)))
         .when(Boolean(chip), (el) => el.child(mono(div().id(`card-issue-${card.id}`).min_w(0).truncate().px(5).py(1).rounded(UI.radius)
@@ -1415,7 +1470,7 @@ export default class BondBoard extends View {
           .on_click((_e, cx) => { cx.stop_propagation(); this.openCardMenu(card); }))
           .child("⋯")))
       // 2. Title, two lines at most (the full one in its tooltip).
-      .child(div().id(`card-title-${card.id}`).max_h(36).overflow_hidden().tooltip(String(card.title || card.id || ""))
+      .child(div().id(`card-title-${card.id}`).line_height("18px").max_h(36).overflow_hidden().tooltip(String(card.title || card.id || ""))
         .text_size(UI.text.title).font_semibold().font_family(UI.fontSans).text_color(t.foreground)
         .child(String(card.title || card.id || "")))
       // 3. Where: host, repo (or hub and its repos) and branch.
@@ -1433,13 +1488,20 @@ export default class BondBoard extends View {
         .when(Boolean(card.branch), (el) => el
           .child(div().flex_none().text_color(t.dim).child("·"))
           .child(div().flex_1().min_w(0).truncate().tooltip(String(card.branch)).text_color(t.dim).child(String(card.branch)))))
+      .when(card.needsReply || card.waitingFor.length > 0, el => el.child(
+        div().text_size(UI.text.small).font_medium().text_color(card.needsReply ? stateColor(t, "waiting") : t.muted)
+          .child(card.needsReply ? tr("bond-board.map.reply") : tr("bond-board.map.waiting", { count: card.waitingFor.length }))))
       // 4. Who and how long.
-      .child(mono(h_flex().gap(6).items_center().text_size(UI.text.small).text_color(t.dim))
-        .child(div().flex_1().min_w(0).truncate().child(`${card.agent || tr("bond-board.card.agent")} · ${card.agentState || tr("bond-board.card.agent_ready")}`))
-        .when(CONFIG.costs, (el) => el.child(div().flex_none().text_color(t.working).child(money)))
-        .when(Boolean(card.elapsed), (el) => el.child(div().flex_none().text_color(t.muted).child(`⏱ ${card.elapsed}`))))
+      .child(h_flex().gap(5).items_center().text_size(UI.text.small).text_color(t.muted)
+        .child(this.avatar(card))
+        .child(div().flex_1().min_w(0).truncate().tooltip(card.agentState || card.owner).child(card.owner))
+        .when(CONFIG.costs, el => el.child(div().flex_none().text_color(t.working).child(money)))
+        .when(Boolean(card.elapsed) && !card.next.length, el => el.child(div().flex_none().child(card.elapsed)))
+        .child(this.button("map-" + card.id, !card.accepted && card.next.length
+          ? tr("bond-board.map.blocks", { count: card.next.length }) : tr("bond-board.map.map"),
+          "plain", cx => this.inspect(card, cx, true), true).text_color(t.accent).border_color(t.selected).bg(t.selected)))
       // Why it stopped, and a hub's check.
-      .when(Boolean(card.failureReason) || Boolean(card.hub && card.analysis), (el) =>
+      .when(Boolean(card.failureReason && !card.needsReply) || Boolean(card.hub && card.analysis), (el) =>
         el.child(mono(v_flex().p(6).rounded(UI.radius).bg(t.popover).border_1().border_color(t.border).gap(3).text_size(UI.text.tiny))
           .when(Boolean(card.failureReason), (sub) => sub.child(h_flex().items_center().gap(4)
             .child(div().font_semibold().text_color(color).flex_none().child(tr("bond-board.card.reason")))
@@ -1463,12 +1525,15 @@ export default class BondBoard extends View {
       .bg(isSelected ? t.selected : t.surface)
       .border_1().border_color(cardBorder)
       .cursor_pointer().hover((s) => s.bg(t.hover))
-      .tooltip(card.run ? tr("bond-board.card.open_session") : tr("bond-board.card.launch_ticket"))
+      .tooltip(tr("bond-board.map.detail"))
       .on_hover((h, cx) => {
         const next = h ? card.id : (this.hoveredCard === card.id ? null : this.hoveredCard);
         if (next !== this.hoveredCard) { this.hoveredCard = next; cx.notify(); }
       })
-      .on_click((_e, cx) => this.selectCard(card, cx))
+      .on_click((_e, cx) => {
+        if (this.inspected === card.id && (card.canLaunch || card.run)) this.selectCard(card, cx);
+        else this.inspect(card, cx);
+      })
       .on_mouse_down("right", (_e, cx) => {
         cx.stop_propagation();
         this.openCardMenu(card);
@@ -1518,6 +1583,18 @@ export default class BondBoard extends View {
     const color = stateColor(t, col.id);
     const count = col.cards.length;
     const alone = only === col.id;
+    // Keep every render within the mod time budget even on very large boards.
+    // Counts, search and the dependency map always use the complete list.
+    const size = alone ? 24 : 12;
+    const lastPage = Math.max(0, Math.ceil(count / size) - 1);
+    const page = Math.min(this.lanePages[col.id] ?? 0, lastPage);
+    const start = page * size;
+    const visible = col.cards.slice(start, start + size);
+    const move = (offset, cx) => {
+      this.lanePages[col.id] = page + offset;
+      this.laneScroll.get(col.id).scroll_to_item(0);
+      cx.notify();
+    };
     const colBorder = t.border;
     const gridWidth = Math.max(1, width - 18); // column padding and borders
     const tiles = Math.max(1, Math.floor((gridWidth + 8) / 300));
@@ -1541,11 +1618,18 @@ export default class BondBoard extends View {
     return v_flex().id(`col-${col.id}`).flex_none().w(width).h_full().gap(6).p(8).bg(t.chrome).rounded(UI.radiusLg)
       .border_1().border_color(colBorder)
       .child(header)
-      .child(v_flex().id(`col-cards-${col.id}`).flex_1().min_h(0).gap(6).overflow_y_scrollbar()
+      .when(lastPage > 0, box => box.child(h_flex().id(`col-pages-${col.id}`).flex_none().items_center().gap(4)
+        .when(page > 0, row => row.child(this.button(`col-prev-${col.id}`, "‹", "plain", cx => move(-1, cx), true)
+          .tooltip(tr("bond-board.results.prev"))))
+        .child(div().flex_1().text_center().text_size(UI.text.small).text_color(t.muted)
+          .child(tr("bond-board.results.range", { first: start + 1, last: start + visible.length, count })))
+        .when(page < lastPage, row => row.child(this.button(`col-next-${col.id}`, "›", "plain", cx => move(1, cx), true)
+          .tooltip(tr("bond-board.results.next"))))))
+      .child(v_flex().id(`col-cards-${col.id}`).track_scroll(this.laneScroll.get(col.id)).flex_1().min_h(0).gap(6).overflow_y_scrollbar()
       .when(count === 0, (el) => el.child(empty))
       .when(alone && count > 0, (el) => el.child(h_flex().flex_none().w_full().flex_wrap().gap(8).items_start()
-        .children(col.cards.map((c) => div().w(tileWidth).max_w_full().flex_none().child(this.card(c))))))
-      .when(!alone, (el) => el.children(col.cards.map((c) => this.card(c)))));
+        .children(visible.map((c) => div().w(tileWidth).max_w_full().flex_none().child(this.card(c))))))
+      .when(!alone, (el) => el.children(visible.map((c) => this.card(c)))));
   }
 
   /** The main action of a card's state, shown as the one primary button of the session
@@ -1667,6 +1751,7 @@ export default class BondBoard extends View {
     const t = theme();
     const cards = buildCards(this.tickets, this.runs, this.agentStatus);
     this.supervisorNavigation(cards);
+    this.boardRequests(cards);
     this.syncSpaces(cards);
 
     const counts = columnCounts(cards);
@@ -1720,11 +1805,22 @@ export default class BondBoard extends View {
       return this.apiError ? this.renderApiDown() : this.renderLoading();
     }
 
+    const inspected = cards.find(c => c.id === this.inspected);
+    if (!inspected && this.inspected) {
+      this.inspected = null;
+      this.mapOpen = false;
+      setShared("bond.board.inspect", null);
+    }
     const shown = filterCards(cards, { repo: filter.repo, agent: filter.agent, text: searchVal });
     // A column chosen in the title bar's counters is shown alone; «Con error» goes away
     // while it has nothing.
     const only = COLUMNS.some((c) => c.id === filter.column) ? filter.column : null;
     this.boardHasCards = cards.length > 0 || Boolean(searchVal || filter.repo || filter.agent);
+    const laneQuery = JSON.stringify([only, searchVal, filter.repo, filter.agent]);
+    if (this.laneQuery !== laneQuery) {
+      this.laneQuery = laneQuery;
+      this.lanePages = {};
+    }
     const columns = groupByColumn(shown)
       .filter((col) => (only ? col.id === only : (col.id !== "error" || col.cards.length > 0)));
 
@@ -1738,7 +1834,9 @@ export default class BondBoard extends View {
       .when(Boolean(this.apiError), (el) => el.child(div().px(10).py(6).rounded(UI.radius).bg(t.raised).border_1().border_color(t.blocked)
         .text_size(UI.text.small).font_family("JetBrains Mono").text_color(t.blocked)
         .child(tr("bond-board.api_stale", { url: apiUrl() }))))
-      .when(!shown.length && Boolean(searchVal || filter.repo || filter.agent), (el) => el.child(
+      .child(this.boardTools(shown, inspected))
+      .when(this.mapOpen && Boolean(inspected), el => el.child(this.renderMap(cards, inspected)))
+      .when(!this.mapOpen && !shown.length && Boolean(searchVal || filter.repo || filter.agent), (el) => el.child(
         h_flex().flex_none().gap(8).items_center()
           .child(div().flex_1().min_w(0).text_size(UI.text.small).child(tr("bond-board.filter.empty")))
           .child(this.button("clear-filters", tr("bond-board.filter.reset"), "plain", (cx) => {
@@ -1747,9 +1845,9 @@ export default class BondBoard extends View {
             setShared(FILTER_KEY, { text: "" });
             cx.notify();
           }))))
-      .child(h_flex().id("bond-columns").overflow_x_scrollbar().w_full().min_w(0).flex_1().min_h(0).gap(8).items_stretch()
+      .when(!this.mapOpen, el => el.child(h_flex().id("bond-columns").track_scroll(this.boardScroll).overflow_x_scrollbar().w_full().min_w(0).flex_1().min_h(0).gap(8).items_stretch()
         .on_size_change(({ width }, cx) => { this.columnsWidth = width; cx.notify(); })
-        .children(columns.map((col) => this.column(col, only, laneWidth))));
+        .children(columns.map((col) => this.column(col, only, laneWidth)))));
   }
 
   // A dialog fits its content up to most of the window; past that its body scrolls and the
@@ -1988,7 +2086,7 @@ export default class BondBoard extends View {
 
   /** «Sin contenedor»: a repo ticket for now; hubs come in the plan's second phase (F2). */
   hostAvailable() {
-    return !this.loopAvailable();
+    return this.createKind !== "folder" && !this.isHubTicket();
   }
 
   /**
@@ -2138,12 +2236,15 @@ export default class BondBoard extends View {
             : [div().text_size(UI.text.tiny).text_color(t.foreground).child(pick.subs[0]?.name ?? "—")])));
   }
 
-  /** LOOP P1: the loop is for hub tickets only (v1, decision D7). */
   loopAvailable() {
+    return this.createKind === "folder" || this.isHubTicket() || this.host === true;
+  }
+
+  isHubTicket() {
     return this.createKind === "pr" ? Boolean(this.pickedPr?.is_hub || this.pickedPrHub) : this.mode === "hub" || this.mode === "list";
   }
 
-  /** LOOP: shown, but off, on a ticket that is not a hub (v1, D7), saying why. */
+  /** Single-repository containers still require a hub or switching to local execution. */
   loopRowDisabled() {
     const t = theme();
     return v_flex().gap(2).opacity(0.6)
@@ -2169,8 +2270,9 @@ export default class BondBoard extends View {
     return v_flex().gap(2)
       .child(box("ticket-loop", this.loop, tr("bond-board.create.loop"), () => { this.loop = !this.loop; this.loopTouched = true; }))
       .when(this.loop, (el) => el
+        .when(this.agent !== "agy", row => row.child(div().pl(22).child(Input.new(this.leadModel).h(28).px(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12))))
         .child(h_flex().pl(22).gap(10).items_center()
-          .child(div().text_size(UI.text.tiny).text_color(t.dim).font_family(UI.fontSans).child(tr("bond-board.create.loop.iterations")))
+          .child(div().text_size(UI.text.tiny).text_color(t.dim).font_family(UI.fontSans).child(tr("bond-board.create.loop.free_limit")))
           .when(!this.loopUnlimited, (row) => row.child(div().w(70).child(Input.new(this.fields.loopMax).h(26).px(8).rounded(UI.radius).border_1()
             .border_color(error ? t.blocked : t.input).bg(t.background).text_size(12))))
           .child(box("ticket-loop-unlimited", this.loopUnlimited, tr("bond-board.create.loop.unlimited"), () => { this.loopUnlimited = !this.loopUnlimited; })))
@@ -2209,7 +2311,7 @@ export default class BondBoard extends View {
    */
   applyKindDefaults() {
     if (this.createKind === "folder") return;
-    const hub = this.loopAvailable();
+    const hub = this.isHubTicket();
     const usableAzure = Boolean(this.azureSession?.configured) && !this.azureSession?.expired;
     const key = `${hub}:${usableAzure}`;
     if (this.kindDefaultsFor === key) return;
@@ -2885,7 +2987,7 @@ export default class BondBoard extends View {
       const cd = cooldownNotice(a, this.setup?.cooldowns?.[a]);
       return h_flex().id(`agent-${a}`).flex_none().h(26).px(10).gap(6).items_center().rounded(UI.radius).border_1()
         .border_color(on ? t.accent : cd ? (t.waiting ?? t.blocked) : t.input).bg(on ? t.selected : t.surface).text_size(12).text_color(on ? t.foreground : t.muted)
-        .cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agent = a; cx.notify(); })
+        .cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.agentTouched = true; if (a !== this.agent) this.leadModel.set_value(""); this.agent = a; cx.notify(); })
         .when(Boolean(ic), (el) => el.child(ic[1] ? svg(ic[0]).size(13).text_color(t.foreground) : image(ic[0]).w(13).h(13)))
         .child(a)
         .when(Boolean(cd), (el) => el.child(div().text_size(10.5).text_color(t.waiting ?? t.blocked).child(`· ${cd.chip}`)));
@@ -2896,9 +2998,10 @@ export default class BondBoard extends View {
       rows.push(div().text_size(11.5).text_color(t.waiting ?? t.blocked).child(`⚠ ${selectedCooldown.message}`));
     }
     const folder = this.createKind === "folder";
-    if (this.agent === "pi" && (folder || (this.host && this.hostAvailable()))) {
+    const showModel = this.agent === "pi" && !(this.loop && this.loopAvailable());
+    if (showModel && (folder || (this.host && this.hostAvailable()))) {
       rows.push(div().id("ticket-host-model").text_size(UI.text.tiny).font_family(UI.fontSans).text_color(t.dim).child(tr("bond-board.create.host.model")));
-    } else if (this.agent === "pi") {
+    } else if (showModel) {
       const models = Array.isArray(this.setup?.models) ? this.setup.models : [];
       rows.push(this.field(tr("bond-board.create.model"), models.length > 0 ? this.renderModelSelector(models)
         : Input.new(this.fields.model).h(30).px(9).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12.5), e.model));
@@ -2907,7 +3010,7 @@ export default class BondBoard extends View {
       Input.new(this.fields.timeout).h(30).px(9).rounded(UI.radius).border_1()
         .border_color(e.timeout ? t.blocked : t.input).bg(t.background).text_size(12.5), e.timeout));
     if (folder) {
-      rows.push(this.supervisableRow(), timeoutField());
+      rows.push(this.supervisableRow(), this.loopRow(e.loop), timeoutField());
       return this.createBlock(3, tr("bond-board.create.who"), tr("bond-board.dockerless.agent"), rows, e.agent);
     }
     const onHostSummary = this.host && this.hostAvailable();
@@ -2938,21 +3041,24 @@ export default class BondBoard extends View {
     return this.createBlock(3, tr("bond-board.create.who"), null, rows, e.agent || (!this.optionsOpen ? e.timeout || e.memory_gib || e.budget || e.loop : null));
   }
 
-  folderSummary(path, agent, supervisable, timeout) {
+  folderSummary(path, agent, supervisable, timeout, loop) {
     const t = theme();
     const supervision = tr(supervisable === false ? "bond-board.create.summary.supervisable_no" : "bond-board.create.summary.supervisable_yes");
+    const status = loop?.enabled ? (loop.max_iterations === null ? tr("bond-board.create.summary.loop_unlimited")
+      : tr("bond-board.create.summary.loop", { count: loop.max_iterations })) : null;
     const limit = this.errors?.timeout ? "—" : timeoutLabel(timeout);
     return v_flex().id("create-summary").gap(4).px(14).py(9).rounded(UI.radius).bg(t.raised).border_1().border_color(t.border).text_size(12).min_w(0)
       .child(h_flex().gap(8).items_center()
         .child(div().flex_none().text_color(t.accent).font_semibold().child(tr("bond-board.dockerless.shortcut")))
         .child(div().id("folder-path").flex_1().min_w(0).truncate().tooltip(path).child(path || "—")))
-      .child(div().text_color(t.muted).child([agent, supervision, limit].join(" · ")));
+      .child(div().text_color(t.muted).child([agent, supervision, limit, status].filter(Boolean).join(" · ")));
   }
 
   createSummary() {
     const t = theme();
     if (this.createKind === "folder") {
-      return this.folderSummary(this.fields.hostPath.value().trim(), this.agent, this.supervisable, this.fields.timeout.value());
+      return this.folderSummary(this.fields.hostPath.value().trim(), this.agent, this.supervisable, this.fields.timeout.value(),
+        { enabled: this.loop, max_iterations: this.loopUnlimited ? null : this.fields.loopMax.value() });
     }
     if (this.createKind === "pr") {
       const pr = this.pickedPr;
@@ -2999,6 +3105,16 @@ export default class BondBoard extends View {
 
   changeKind(kind, cx) {
     if (this.busy || kind === this.createKind) return;
+    // Keep folder opt-in independent of hub defaults (including an unlimited loop).
+    if (kind === "folder" || this.createKind === "folder") {
+      const current = { loop: this.loop, loopUnlimited: this.loopUnlimited, loopTouched: this.loopTouched, max: this.fields.loopMax.value() };
+      const next = this.otherLoop ?? { loop: false, loopUnlimited: false, loopTouched: false, max: this.defaultLoopMax ?? "10" };
+      this.otherLoop = current;
+      this.loop = next.loop;
+      this.loopUnlimited = next.loopUnlimited;
+      this.loopTouched = next.loopTouched;
+      this.fields.loopMax.set_value(next.max);
+    }
     this.createKind = kind;
     this.prResolveRequest = null;
     this.prResolving = false;
@@ -3015,6 +3131,9 @@ export default class BondBoard extends View {
   renderCreate(p) {
     const t = theme();
     this.applyKindDefaults();
+    if (this.loopLead && !this.agentTouched) {
+      this.agent = this.loop && this.loopAvailable() ? this.loopLead.agent : "pi";
+    }
     const error = this.error || (this.createKind !== "folder" && this.errors?.[this.firstCreateError()]);
     return v_flex().id("bond-dialog").track_focus(this.handle).on_key_down((ev, cx) => this.key(ev, cx))
       .size_full().min_h(0).bg(t.popover).rounded(UI.radiusLg).border_1().border_color(t.border).text_color(t.foreground).font_family("JetBrains Mono")
@@ -3027,6 +3146,14 @@ export default class BondBoard extends View {
           .child(this.choice("kind-pr", tr("bond-board.create.kind.pr"), this.createKind === "pr", (cx) => this.changeKind("pr", cx)))
           .child(this.choice("kind-folder", tr("bond-board.dockerless.shortcut"), this.createKind === "folder", (cx) => this.changeKind("folder", cx))))
         .child(this.createWhat()).child(this.createWhere()).child(this.createWho())
+        .child(this.button("create-links", tr("bond-board.map.choose", { count: this.choices?.size ?? 0 }), "plain", cx => {
+          if (!this.linkQuery) this.initLinks(cx, {});
+          this.linksOpen = !this.linksOpen;
+          cx.notify();
+        }))
+        .when(this.linksOpen && Boolean(this.linkTickets), el => el.child(
+          this.linkTickets.some(item => Array.isArray(item.depends_on)) ? this.linkPicker()
+            : div().text_size(12).child(tr(this.linkTickets.length ? "bond-board.map.upgrade" : "bond-board.map.none"))))
         // Reveal the options at the end even when the whole block is taller than the viewport.
         .child(div().h(0)))
       .child(v_flex().flex_none().gap(8).px(16).py(12).border_t_1().border_color(t.border)
@@ -3149,6 +3276,7 @@ export default class BondBoard extends View {
   render() {
     const t = theme();
     const p = props() ?? {};
+    if (this.view === "links") return this.renderLinks(p);
     if (this.view === "card-menu") return this.renderCardMenu(p);
     if (this.view === "memory") return this.renderMemory(p);
     if (this.view === "create") return this.renderCreate(p);
@@ -3213,7 +3341,7 @@ export default class BondBoard extends View {
       ] : [];
       if (ticket.host_path) {
         return this.renderDialog(tr("bond-board.launch.title", { title: ticket.title ?? "" }), [
-          this.folderSummary(ticket.host_path, ticket.agent, ticket.supervisable, ticket.timeout_minutes),
+          this.folderSummary(ticket.host_path, ticket.agent, ticket.supervisable, ticket.timeout_minutes, ticket.loop),
           div().text_size(12.5).text_color(t.muted).child(tr("bond-board.dockerless.warning")),
         ], [
           this.button("dlg-cancel", tr("bond-board.dialog.back"), "plain", () => closeOverlay(p.overlay)),
@@ -3395,3 +3523,4 @@ export default class BondBoard extends View {
 
 // «Nuevo hub» (hub-new.js): its methods live in their own file.
 Object.assign(BondBoard.prototype, hubNewMethods);
+Object.assign(BondBoard.prototype, mapMethods);

@@ -75,6 +75,7 @@ function loginText(agent) {
 export const SECTIONS = [
   { id: "orchestrator" },
   { id: "agents" },
+  { id: "loop" },
   { id: "github" },
   { id: "azure" },
   { id: "jira" },
@@ -268,6 +269,11 @@ export default class BondSettings extends View {
     // LOOP P1 (issue #2): the loop defaults (GET/PUT /settings/loop).
     this.loopMax = InputState.new({ value: "10", placeholder: "10" });
     this.loopStall = InputState.new({ value: "3", placeholder: "3" });
+    this.loopRoles = {};
+    for (const role of ["lead", "developer", "reviewer"]) {
+      this.loopRoles[role] = { agent: null, model: InputState.new({ placeholder: tr("loop.model") }) };
+    }
+    this.loopReviews = InputState.new({ value: "3" });
     this.loopMsg = null;
     this.loopLoaded = false;
     this.doctor = null; // GET /doctor: informe de doctor sin secretos
@@ -323,6 +329,14 @@ export default class BondSettings extends View {
           if (d) {
             this.loopMax.set_value(String(d.max_iterations));
             this.loopStall.set_value(String(d.stall_iterations));
+            const team = await api("/settings/loop/team");
+            if (team?.max_reviews) {
+              this.loopReviews.set_value(String(team.max_reviews));
+              for (const [name, role] of Object.entries(this.loopRoles)) {
+                role.agent = team[name]?.agent ?? null;
+                role.model.set_value(team[name]?.model ?? "");
+              }
+            }
           }
         } catch {}
         cx.notify();
@@ -1555,7 +1569,6 @@ export default class BondSettings extends View {
       .child(this.versionsBlock())
       .child(this.doctorBlock())
       .child(this.diagnoseBlock())
-      .child(this.loopBlock())
       .child(this.favoritesBlock())
       .child(this.hostBrowserBlock())
       .child(this.cleanupBlock())
@@ -1576,7 +1589,20 @@ export default class BondSettings extends View {
       .child(control)
       .child(div().flex_1().min_w(0).text_size(UI.text.tiny).text_color(t.dim).child(hint));
     return v_flex().id("loop-block").gap(8)
-      .child(div().text_size(UI.text.body).font_semibold().text_color(t.foreground).child(tr("loop.title")))
+      .child(this.sectionTitle(tr("loop.team"), tr("loop.local")))
+      .children(Object.entries(this.loopRoles).map(([name, role]) => v_flex().gap(4).py(4)
+        .child(h_flex().items_center().flex_wrap().gap(6)
+          .child(div().w(136).text_size(UI.text.small).text_color(t.muted).child(tr("loop." + name)))
+          .children([null, "pi", "claude", "codex", "copilot", "agy"].map(agent =>
+            this.button("loop-" + name + "-" + (agent || "inherit"), agent || tr("loop.inherit"), role.agent === agent, cx => {
+              if (agent !== role.agent) role.model.set_value("");
+              role.agent = agent;
+              cx.notify();
+            }))))
+        .when(Boolean(role.agent && role.agent !== "agy"), el => el.child(
+          Input.new(role.model).h(28).px(9).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12)))))
+      .child(row(tr("loop.limit"), input(this.loopReviews), "1–10"))
+      .child(div().pt(12).text_size(UI.text.body).font_semibold().child(tr("loop.free")))
       .child(row(tr("loop.iterations"), input(this.loopMax), tr("loop.iterations_hint")))
       .child(row(tr("loop.stall"), input(this.loopStall), tr("loop.stall_hint")))
       .child(h_flex().gap(10).items_center()
@@ -1587,8 +1613,18 @@ export default class BondSettings extends View {
   saveLoop(cx) {
     const num = (st) => Number(String(st.value() ?? "").trim());
     const body = { max_iterations: num(this.loopMax), stall_iterations: num(this.loopStall) };
+    const team = { max_reviews: num(this.loopReviews) };
+    if (![body.max_iterations, body.stall_iterations, team.max_reviews].every(n => Number.isInteger(n) && n > 0 && n <= 1000) || team.max_reviews > 10) {
+      this.loopMsg = { error: true, text: tr("loop.invalid") };
+      cx.notify();
+      return;
+    }
+    for (const [name, role] of Object.entries(this.loopRoles)) {
+      team[name] = { agent: role.agent, model: role.agent && role.agent !== "agy" ? role.model.value().trim() || null : null };
+    }
     cx.spawn(async (cx) => {
       try {
+        await api("/settings/loop/team", { method: "PUT", body: team });
         const d = await api("/settings/loop", { method: "PUT", body });
         this.loopMax.set_value(String(d.max_iterations));
         this.loopStall.set_value(String(d.stall_iterations));
@@ -1712,6 +1748,7 @@ export default class BondSettings extends View {
       jira: () => this.jiraSection(),
       integrations: () => this.integrationsWizardSection(),
       image: () => this.imageSection(),
+      loop: () => this.loopBlock(),
       advanced: () => this.advancedSection(),
     }[current]();
     const actions = [];

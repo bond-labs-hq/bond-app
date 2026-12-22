@@ -801,6 +801,19 @@ export function loopStripOf(run, ticket, tr = keyOnly) {
   // bond-agents.loop.<state>, or .<state>_unlimited without a limit.
   const label = (state) => tr(`bond-agents.loop.${state}${max === null ? "_unlimited" : ""}`, { iteration: n, max });
   const live = run.state === "running" || run.state === "waiting";
+  const supervised = cfg?.supervised;
+  if (supervised) {
+    const { phases, current, acceptance } = supervised;
+    const paused = run.loop_state === "paused";
+    const stopped = run.loop_state === "stopped";
+    const status = stopped ? "stopped" : paused ? "paused" : acceptance === "pending" ? "acceptance" : acceptance || phases[current].status;
+    const actions = stopped || acceptance === "accepted" ? (live ? ["start"] : [])
+      : paused ? ["message", "resume", "stop"] : acceptance ? ["accept"] : ["message", "pause", "stop"];
+    return { label: tr("bond-agents.loop.supervised.progress", {
+      done: phases.filter(p => p.status === "integrated").length, total: phases.length,
+      status: tr("bond-agents.loop.supervised." + status),
+    }), tone: stopped ? "blocked" : paused || acceptance === "pending" ? "waiting" : acceptance ? "dim" : "working", actions, max: loop.max_iterations ?? null };
+  }
   switch (run.loop_state ?? null) {
     case null:
       return { label: label("not_started"), tone: "dim", actions: live ? ["start"] : [], max };
@@ -823,6 +836,7 @@ export function loopStripOf(run, ticket, tr = keyOnly) {
 
 /** The label key of each loop action, and its API path. */
 export const LOOP_ACTIONS = {
+  accept: "bond-agents.loop.action.accept",
   start: "bond-agents.loop.action.start", message: "bond-agents.loop.action.message",
   pause: "bond-agents.loop.action.pause", resume: "bond-agents.loop.action.resume", stop: "bond-agents.loop.action.stop",
 };
@@ -839,16 +853,22 @@ export function loopText(value) {
  * «Iniciar loop» dialog → the request body, or the error to show. `maxText` is the iterations
  * field; `unlimited` the «sin límite» box.
  */
-export function loopStartBody({ plan, instructions, maxText, unlimited }, tr = keyOnly) {
+export function loopStartBody({ plan, instructions, maxText, unlimited, mode, team, verify, auto_integrate, publish }, tr = keyOnly) {
   // plan "" (or null): the plan is the ticket's story.
   const text = loopText(instructions);
   if (text.length > LOOP_TEXT_MAX) return { field: "text", error: tr("bond-agents.loop.error.instructions_long", { max: LOOP_TEXT_MAX, length: text.length }) };
+  if (mode === "supervised") {
+    const limit = Number(team.max_reviews);
+    if (!Number.isInteger(limit) || limit < 1 || limit > 10) return { field: "reviews", error: tr("bond-agents.loop.supervised.invalid") };
+    return { body: { mode, plan: plan || "", instructions: text, team: { ...team, max_reviews: limit },
+      verify: loopText(verify), auto_integrate, publish } };
+  }
   let max = null;
   if (!unlimited) {
     max = Number(String(maxText ?? "").trim());
     if (!Number.isInteger(max) || max < 1 || max > 1000) return { field: "max", error: tr("bond-agents.loop.error.iterations") };
   }
-  return { body: { plan: plan || "", instructions: text, max_iterations: max } };
+  return { body: { plan: plan || "", instructions: text, max_iterations: max, ...(mode ? { mode } : {}) } };
 }
 
 /** «Mensaje a gru» → the request body, or the error to show. */

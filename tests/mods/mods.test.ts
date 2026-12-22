@@ -148,7 +148,8 @@ describe('bond-board model (P3 criteria 1 and 2)', () => {
     assert.strictEqual(by('t-ready').containerCommand, null);
 
     const cols = model.groupByColumn(cards);
-    assert.deepStrictEqual(cols.find((c: { id: string }) => c.id === 'waiting').cards.map((c: { id: string }) => c.id), ['t-b', 't-w']);
+    assert.deepStrictEqual(cols.find((c: { id: string }) => c.id === 'waiting').cards.map((c: { id: string }) => c.id), ['t-w', 't-b'],
+      'an agent waiting for a reply precedes a mechanical block');
     assert.deepStrictEqual(cols.find((c: { id: string }) => c.id === 'finished').cards.map((c: { id: string }) => c.id), ['t-pr']);
   });
 
@@ -759,6 +760,26 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     assert.ok(board.includes('card-issue-jira-corp-vel-7') && board.includes('"VEL-7"') && board.includes('"AZ"') && board.includes('"GH"'));
     assert.ok(!board.includes('Haz clic para') && !board.includes('"repo:"') && !board.includes('historia:'));
     assert.ok(board.includes('"acme/P/api"'), 'repo de Azure abreviado, no la URL');
+    const linked = [{ ...tickets[0], depends_on: [] }, { ...tickets[1], depends_on: ['t-ready'] }];
+    const map = specOf('bond-board', 'ticket-graph', {}, [
+      ...BOARD, ['this.mapOpen = false;', 'this.mapOpen = true; this.inspected = "t-ready";'],
+      [JSON.stringify(withJira), JSON.stringify(linked)],
+    ]);
+    for (const id of ['map-node-t-ready', 'map-node-t-run', 'map-repos', 'edit-links']) assert.ok(map.includes(id), id);
+    assert.ok(!map.includes('col-cards-ready'));
+    const preview = specOf('bond-agents', 'ticket-preview', {}, [
+      ['this.tickets = [];', `this.tickets = ${JSON.stringify(linked)}; setShared("bond.board.inspect", "t-ready");`],
+      ['    this.refresh(cx);\n    cx.timer', '    cx.timer'],
+    ]);
+    for (const id of ['ticket-preview', 'preview-map', 'preview-ticket-t-run']) assert.ok(preview.includes(id), id);
+    const question = specOf('bond-agents', 'agent-question', {}, [
+      ['this.tickets = [];', 'this.tickets = [{id:"t",title:"Events",status:"waiting"}]; setShared("bond.board.inspect", "t");'],
+      ['this.runs = [];', 'this.runs = [{id:"r",ticket_id:"t",state:"waiting",failure_reason:"Esperando respuesta: Kevin"}];'],
+      ['this.teamStatusByRun = {};', 'this.teamStatusByRun = {r:[{repo:"api",agent:{name:"Kevin",kind:"codex",status:"blocked",question:"Which event?",pane:"local"}}]};'],
+      ['    this.refresh(cx);\n    cx.timer', '    cx.timer'],
+    ]);
+    for (const text of ['Which event?', 'Reply to Kevin', 'preview-answer']) assert.ok(question.includes(text), text);
+    assert.ok(!question.includes('Kevin · Kevin'));
     // La acción principal aparece al pasar el ratón.
     const hover = specOf('bond-board', 'main-hover', {}, [...BOARD, ['this.boardMode = "kanban";', 'this.boardMode = "kanban"; this.hoveredCard = "t-ready";']]);
     assert.ok(hover.includes('card-act-t-ready') && hover.includes('Launch…'));
@@ -767,10 +788,17 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     assert.ok(only.includes('card-t-run') && !only.includes('card-t-ready') && !only.includes('col-ready') && only.includes('col-show-all') && only.includes('Show all columns'));
     assert.ok(only.indexOf('col-show-all') < only.indexOf('col-cards-running'));
     const many = Array.from({ length: 100 }, (_, i) => ({ ...tickets[0], status: 'ready', id: 'bulk-' + i }));
-    const crowded = specOf('bond-board', 'main-crowded', {}, [
+    const bulk: Array<[string, string]> = [
       ...BOARD.slice(1), ['this.tickets = [];', `this.tickets = ${JSON.stringify(many)}; this.columnsWidth = 460;`],
+    ];
+    const crowded = specOf('bond-board', 'main-crowded', {}, bulk);
+    for (const id of ['col-heading-ready', 'col-cards-ready', 'card-bulk-0', 'col-next-ready']) assert.ok(crowded.includes(id), id);
+    assert.ok(!crowded.includes('card-bulk-99') && !crowded.includes('col-prev-ready'));
+    const lastPage = specOf('bond-board', 'main-crowded-last', {}, [
+      ...bulk,
+      ['this.laneQuery = laneQuery;\n      this.lanePages = {};', 'this.laneQuery = laneQuery; this.lanePages = { ready: 8 };'],
     ]);
-    for (const id of ['col-heading-ready', 'col-cards-ready', 'card-bulk-0', 'card-bulk-99']) assert.ok(crowded.includes(id), id);
+    assert.ok(lastPage.includes('card-bulk-99') && lastPage.includes('col-prev-ready') && !lastPage.includes('col-next-ready'));
     // Tablero sin tickets: «Listos» abierta con su pista (no «arrastra»).
     const empty = specOf('bond-board', 'main-empty', {}, [['this.loaded = false;', 'this.loaded = true;'], ['    this.refresh(cx);\n    cx.timer', '    cx.timer'], ['    this.checkSetup(cx);\n', '']]);
     assert.ok(empty.includes('No pending tasks') && empty.includes('+ New ticket') && !empty.includes('arrastra'));
@@ -910,8 +938,8 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     const folder = spec([['"view":"create"', '"view":"create-dockerless"']]);
     for (const id of ['create-block-1', 'create-block-2', 'create-block-3', 'folder-path', 'ticket-supervisable',
       'Timeout min', 'ticket-host-model', 'agent-pi', 'agent-claude', 'agent-codex', 'agent-copilot', 'agent-agy',
-      'create-summary', 'dlg-create', 'local sessions']) assert.ok(folder.includes(id), id);
-    for (const id of ['src-github', 'repo-list', 'pr-list', 'opts-toggle', 'ticket-bondify', 'ticket-docker', 'ticket-loop']) {
+      'create-summary', 'dlg-create', 'local sessions', 'ticket-loop']) assert.ok(folder.includes(id), id);
+    for (const id of ['src-github', 'repo-list', 'pr-list', 'opts-toggle', 'ticket-bondify', 'ticket-docker', 'ticket-loop-off']) {
       assert.ok(!folder.includes(id), id);
     }
 
@@ -1017,7 +1045,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     const agents = settings('dlg-agents', { view: 'settings', section: 'agents' }, [withSetup(SETUP()), withCreds(CREDS_PI), withConn('ok')]);
     assert.match(agents, /check passed/);
     assert.ok(agents.includes('"Settings"') && agents.includes('bond-settings-dialog'));
-    for (const id of ['orchestrator', 'agents', 'github', 'azure', 'jira', 'image', 'advanced']) assert.ok(agents.includes(`nav-${id}`), `sección ${id}`);
+    for (const id of ['orchestrator', 'agents', 'loop', 'github', 'azure', 'jira', 'image', 'advanced']) assert.ok(agents.includes(`nav-${id}`), `sección ${id}`);
     assert.ok(!/W-P\d|\(D\d+\)/.test(agents), 'sin códigos internos en pantalla');
     // Agentes: solo los elegidos, con estado y una acción; el resto para añadir.
     assert.ok(agents.includes('agent-row-pi') && agents.includes('agent-row-claude') && !agents.includes('agent-row-codex'));
@@ -1161,6 +1189,8 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     // 7. Quién lo abre: la barra de título, la de estado y el aviso del tablero, como diálogo;
     //    y el tablero ofrece el asistente una vez por sesión.
     // Avanzado: los repos favoritos del alta (★), cada uno con ✕ para quitarlo.
+    const loop = settings('dlg-loop', { view: 'settings', section: 'loop' }, [withSetup(SETUP()), withConn('ok')]);
+    for (const id of ['loop-lead-inherit', 'loop-developer-pi', 'loop-reviewer-codex', 'loop-save']) assert.ok(loop.includes(id), id);
     const favNone = settings('dlg-fav-none', { view: 'settings', section: 'advanced' }, [withSetup(SETUP()), withConn('ok')]);
     assert.ok(favNone.includes('Favorite repos') && favNone.includes('No favorites'));
     const favs = settings('dlg-fav', { view: 'settings', section: 'advanced' }, [withSetup(SETUP()), withConn('ok'),

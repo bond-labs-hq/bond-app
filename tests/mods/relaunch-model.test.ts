@@ -108,6 +108,25 @@ describe('the run’s loop strip (LOOP P3)', () => {
     assert.strictEqual(m.loopStripOf(run({ loop_state: 'running', loop_iteration: 3, loop_config: { max_iterations: 4 } }), t(10), en).label, 'Loop · iteration 3 of 4');
   });
 
+  it('keeps phase limits and team overrides separate from free mode and offers acceptance only after integration', async () => {
+    const m: any = await import(path.join(import.meta.dirname, '..', '..', 'defaults', 'mods', 'bond-agents', 'model.js'));
+    const team = { max_reviews: '2', reviewer: { agent: 'codex', model: null } };
+    const opts = { mode: 'supervised', team, maxText: '0', verify: ' npm test ', auto_integrate: true, publish: false };
+    const { body } = m.loopStartBody(opts);
+    assert.deepEqual(body.team, { ...team, max_reviews: 2 });
+    assert.equal(body.verify, 'npm test');
+    assert.equal(body.publish, false);
+    assert.ok(!('max_iterations' in body));
+    assert.equal(m.loopStartBody({ ...opts, team: { max_reviews: 11 } }).field, 'reviews');
+    assert.equal(m.loopStartBody({ mode: 'free', maxText: '7' }).body.mode, 'free');
+    const supervised = { phases: [{ status: 'integrated' }], current: 0, acceptance: 'pending' };
+    const run = { state: 'waiting', loop_state: 'finished', loop_config: { supervised } };
+    const ticket = { loop: { enabled: true } };
+    assert.deepEqual(m.loopStripOf(run, ticket, en).actions, ['accept']);
+    supervised.acceptance = 'accepted';
+    assert.deepEqual(m.loopStripOf(run, ticket, en).actions, ['start']);
+  });
+
   it('«Iniciar loop» and «Mensaje a gru» dialogs: what they send, or why not', async () => {
     const m: any = await import(path.join(import.meta.dirname, '..', '..', 'defaults', 'mods', 'bond-agents', 'model.js'));
     const plan = 'docs/plans/2026-11-25-caso.md';
