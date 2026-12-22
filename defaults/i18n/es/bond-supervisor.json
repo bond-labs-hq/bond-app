@@ -141,6 +141,8 @@
   "toast.already_decided": "Esa propuesta ya estaba decidida ({error}).",
   "sidebar.title": "SUPERVISOR",
   "sidebar.back": "← Volver",
+  "sidebar.back_board": "← Volver al tablero",
+  "sidebar.back_ticket": "← Volver al ticket",
   "sidebar.back.tooltip": "Volver al tablero o al ticket con su disposición previa (sin cerrar terminales)",
   "sidebar.close.tooltip": "Ocultar el lateral (la sesión del supervisor sigue viva)",
   "sidebar.starting": "Arrancando: su sesión se abrirá en la consola en cuanto esté lista.",

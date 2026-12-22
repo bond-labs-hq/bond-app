@@ -19,6 +19,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { enT } from './i18n-en.ts';
+import { loadView } from './mod-handlers.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const modsDir = path.join(repoRoot, 'defaults', 'mods');
@@ -115,8 +116,8 @@ describe('bond-titlebar: the «Supervisor» button and the pending badge (source
     assert.match(src, /\["layout\.show", \{ id: "console" \}\]/, 'the central console is revealed');
     assert.match(src, /\["layout\.resize", \{ id: "board", px: 38 \}\]/, 'the board shrinks as in the session mode');
     assert.match(src, /setShared\("bond\.supervisor\.open", Date\.now\(\)\)/, 'bond-supervisor is asked with a timestamp (double click dedupes by value)');
-    assert.ok(src.includes('this.agentsButton()'), 'the Agentes button stays');
-    assert.ok(src.indexOf('this.agentsButton()') < src.indexOf('.child(this.supervisorButton())'), 'Supervisor renders right after Agentes');
+    assert.ok(src.includes('this.agentsButton(compact)'), 'the Agentes button stays');
+    assert.ok(src.indexOf('this.agentsButton(compact)') < src.indexOf('.child(this.supervisorButton())'), 'Supervisor renders right after Agentes');
     assert.ok(fs.existsSync(path.join(modsDir, 'bond-titlebar', 'supervisor.svg')), 'the mod ships its own icon');
   });
 
@@ -125,7 +126,7 @@ describe('bond-titlebar: the «Supervisor» button and the pending badge (source
     assert.match(src, /const unknown = raw === "\?"/, 'the "?" the supervisor mod puts on a failed GET is recognized');
     assert.match(src, /const hasPending = !unknown && Number\.isFinite\(pending\) && pending > 0/);
     assert.match(src, /id\("bt-supervisor-badge"\)/);
-    assert.match(src, /\.child\(unknown \? "\?" : String\(pending\)\)/, 'the badge shows ? when unknown, the count otherwise');
+    assert.match(src, /\.child\(unknown \? "\?" : pending > 99 \? "99\+" : String\(pending\)\)/, 'the badge shows ? when unknown, 99+ for large queues and the count otherwise');
     // The three tooltips come from the catalogs (plain, unknown, {count} plural).
     assert.match(src, /tr\("bond-titlebar\.supervisor\.tooltip_unknown"\)/);
     assert.match(src, /tr\("bond-titlebar\.supervisor\.pending", \{ count: pending \}\)/);
@@ -141,9 +142,8 @@ describe('bond-board: the «Supervisable» check in the new-ticket form (source 
     assert.match(src, /this\.supervisable = true;/, 'the create form opens with the check ticked');
     assert.match(src, /id\("ticket-supervisable"\)/, 'the check has its id');
     assert.match(src, /this\.supervisable = !this\.supervisable;/);
-    // Both POST paths (repo/issue and PR kinds) carry the field explicitly.
-    const passes = src.match(/supervisable: this\.supervisable,/g) ?? [];
-    assert.strictEqual(passes.length, 2, 'both validateNewTicket calls send supervisable');
+    // board-models exercises the actual POST for each destination and source.
+    assert.match(src, /supervisable: this\.supervisable,/);
     assert.match(src, /tr\("bond-board\.create\.supervisable"\)/);
     assert.match(src, /tr\("bond-board\.create\.supervisable\.hint"\)/);
     assert.match(src, /create\.summary\.supervisable_yes/, 'the folded summary says supervisable sí/no');
@@ -226,4 +226,30 @@ describe('supervisor entry (herdr-app check)', { skip: !hasHerdrApp() && 'bond-a
     assert.ok(untickedOpts.includes('ticket-supervisable'), 'the check stays in the box, unticked');
     assert.ok(!untickedOpts.includes('the supervisor can help'), 'unticked: no hint');
   });
+});
+
+it('a second entry after hiding the sidebar keeps the original console, size and focus', () => {
+  const state = new Map<string, any>([['bond.selected_ticket', 'T'], ['bond.selected_run', 'R']]);
+  const tree = { children: [
+    { id: 'board', size: { weight: 4 } }, { id: 'console', hidden: true },
+    { id: 'agents', hidden: true }, { id: 'main', hidden: true },
+  ] };
+  let focus = { space: 's1', tab: 'tab1', pane: 'p1' };
+  const bar = loadView('bond-titlebar', {
+    layout: () => tree, focused: () => focus, run() {},
+    shared: (k: string) => structuredClone(state.get(k)),
+    setShared: (k: string, v: unknown) => state.set(k, structuredClone(v)),
+  });
+  bar.openSupervisor();
+  const origin = state.get('bond.supervisor.return');
+  assert.deepStrictEqual([origin.agentsShown, origin.mainShown, origin.consoleShown], [false, false, false]);
+  assert.deepStrictEqual([origin.ticket, origin.run, origin.tab], ['T', 'R', 'tab1']);
+  Object.assign(tree.children[0], { size: { px: 38 } });
+  tree.children[1].hidden = false;
+  focus = { space: 's2', tab: 'tab2', pane: 'p2' };
+  bar.openSupervisor();
+  assert.deepStrictEqual(state.get('bond.supervisor.return'), origin);
+  state.delete('bond.supervisor.return');
+  bar.openSupervisor();
+  assert.strictEqual(state.get('bond.supervisor.return').pane, 'p2');
 });

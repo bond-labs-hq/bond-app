@@ -498,6 +498,8 @@ pub struct Settings {
     /// The layout's theme for each appearance (the same one twice when it names one).
     pub theme_light: String,
     pub theme_dark: String,
+    /// The saved preference. A theme preview must be able to restore System.
+    pub appearance: Appearance,
     /// Whether the window is dark now (the person's `appearance`, else the system's).
     pub dark: bool,
     /// The language Bond shows ("en" or "es"): the person's, else the system's.
@@ -556,6 +558,7 @@ impl Default for Settings {
             theme: DEFAULT_DARK.into(),
             theme_light: DEFAULT_LIGHT.into(),
             theme_dark: DEFAULT_DARK.into(),
+            appearance: Appearance::System,
             dark: true,
             // Before settings.json is read (and in `bond-app check`): BOND_LANGUAGE or the system's.
             language: crate::i18n::resolve(None).into(),
@@ -604,6 +607,7 @@ impl Settings {
             theme: if dark { theme_dark.clone() } else { theme_light.clone() },
             theme_light,
             theme_dark,
+            appearance: person.appearance,
             dark,
             language: crate::i18n::resolve(person.language.as_deref()).to_owned(),
             colors,
@@ -1269,6 +1273,17 @@ mod tests {
         let section = guide.split("## The person").nth(1).and_then(|s| s.split("\n## ").next()).unwrap_or_default();
         let missing: Vec<&String> = keys.iter().filter(|k| !section.contains(&format!("`{k}`"))).collect();
         assert!(missing.is_empty(), "defaults/AGENTS.md (## The person) doesn't explain: {missing:?}");
+    }
+
+    #[test]
+    fn mods_can_distinguish_system_appearance_from_explicit_dark() {
+        let look = crate::layout::Look::default();
+        for (appearance, name) in [(Appearance::System, "system"), (Appearance::Dark, "dark"), (Appearance::Light, "light")] {
+            let person = Person { appearance, ..Person::default() };
+            let settings = Settings::compose(&person, &look, true);
+            assert_eq!(settings.dark, appearance != Appearance::Light);
+            assert_eq!(serde_json::to_value(settings).unwrap()["appearance"], name);
+        }
     }
 
     #[test]

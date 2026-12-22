@@ -1,4 +1,6 @@
 {
+  "hide": "Hide tab and keep terminal running",
+  "close": "Close tab and end session",
   "new": "New tab",
   "console.show": "Show console",
   "console.hide": "Hide console",

@@ -15,7 +15,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, ScrollHandle } from "gpui-base";
 import { spaces, panes, terminals, run, openOverlay, theme, layout, shared, setShared, t as tr } from "herdr";
-import { UI } from "./brand.js";
+import { UI, focusable } from "./brand.js";
 
 const ICONS = "mods/bond-tabs";
 // Shared with bond-agents (model.js HIDDEN_KEY): addresses hidden until «Sincronizar».
@@ -62,8 +62,7 @@ export default class BondTabs extends View {
 
   button(id, content, action, title) {
     const t = theme();
-    return div()
-      .id(id)
+    return focusable(div().id(id), t)
       .size(24)
       .flex_none()
       .flex()
@@ -74,6 +73,7 @@ export default class BondTabs extends View {
       .hover((s) => s.bg(t.hover).text_color(t.foreground))
       .cursor_pointer()
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
+      .tooltip(title)
       .on_click((_e, cx) => {
         cx.stop_propagation();
         action(_e, cx);
@@ -118,6 +118,7 @@ export default class BondTabs extends View {
 
       return h_flex()
         .id(`tab-${c.id}`)
+        .tooltip(name)
         .h(24)
         .px(8)
         .gap(6)
@@ -200,7 +201,7 @@ export default class BondTabs extends View {
         .when(c.active && isRun, (el) =>
           el.child(
             div()
-              .id(`hide-${c.id}`)
+              .id(`hide-${c.id}`).tooltip(tr("bond-tabs.hide"))
               .text_color(t.dim)
               .hover((s) => s.text_color(t.foreground))
               .on_mouse_down("left", stop)
@@ -214,7 +215,7 @@ export default class BondTabs extends View {
         .when(c.active && !isRun, (el) =>
           el.child(
             div()
-              .id(`close-${c.id}`)
+              .id(`close-${c.id}`).tooltip(tr("bond-tabs.close"))
               .text_color(t.dim)
               .hover((s) => s.text_color(t.foreground))
               .on_mouse_down("left", stop)
@@ -283,16 +284,6 @@ export default class BondTabs extends View {
           svg(`${ICONS}/${isMainHidden ? "expand" : "collapse"}.svg`).size(14),
           toggleConsole,
           isMainHidden ? tr("bond-tabs.console.show") : tr("bond-tabs.console.hide")
-        )
-      )
-      .when(!isMainHidden, (el) =>
-        el.child(
-          this.button(
-            "close-console",
-            svg(`${ICONS}/close.svg`).size(12),
-            toggleConsole,
-            tr("bond-tabs.console.close")
-          )
         )
       );
   }

@@ -34,7 +34,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input, TextareaState, Textarea } from "gpui-base";
 import { props, theme, openOverlay, closeOverlay, notify, shared, setShared, exec, run, t } from "herdr";
 import { api, diagnose, health, resetToken, startCommand, updateCommand, diagnoseCommand, apiUrl } from "./api.js";
-import { UI, stateColor } from "./brand.js";
+import { UI, stateColor, focusable } from "./brand.js";
 import { buildPiModelsDoc, validateConfigJson, normalizeBaseUrl, parseModelIds, suggestSuggestionModel, suggestDefaultModel, toggleModelLine } from "./pi-models.js";
 
 const RELOAD_KEY = "bond.settings.reload";
@@ -75,6 +75,7 @@ function loginText(agent) {
 export const SECTIONS = [
   { id: "orchestrator" },
   { id: "agents" },
+  { id: "loop" },
   { id: "github" },
   { id: "azure" },
   { id: "jira" },
@@ -137,6 +138,7 @@ export default class BondSettings extends View {
     this.busy = false;
     this.error = null;
     this.handle = cx.focus_handle();
+    if (p.overlay) this.handle.focus();
     if (this.view === "credential") {
       // W-P3: pi gets the provider builder by default (the user rejected making people
       // hand-write models.json); the raw JSON paste stays as «modo avanzado». The other
@@ -146,8 +148,9 @@ export default class BondSettings extends View {
       this.piName = InputState.new({ placeholder: tr("pi.name_placeholder"), value: p.provider ?? "" });
       this.piUrl = InputState.new({ placeholder: tr("pi.url_placeholder") });
       this.piKey = InputState.new({ placeholder: tr("pi.key_placeholder") });
+      this.piKey.set_masked(true);
       this.piModels = TextareaState.new({ placeholder: tr("pi.models_placeholder") });
-      this.piModels.set_rows(4);
+      this.piModels.set_auto_grow(4, 7);
       // W-P4: the model multiselector. The textarea stays the source of truth of the
       // checked ids (criterion 2: only the marked models reach models.json); «Cargar del
       // provider» fills the list through the orchestrator's proxy.
@@ -204,7 +207,7 @@ export default class BondSettings extends View {
       });
       this.provider = InputState.new({ placeholder: tr("cred.provider_placeholder"), value: p.provider ?? "" });
       this.config = TextareaState.new({ placeholder: tr("cred.config_placeholder") });
-      this.config.set_rows(8);
+      this.config.set_auto_grow(6, 10);
       if (this.advanced) this.config.focus();
       else this.piName.focus();
       return;
@@ -220,6 +223,7 @@ export default class BondSettings extends View {
       this.agyEmail = null;
       this.agyError = null;
       this.agyCode = InputState.new({ placeholder: loginText(this.loginAgent).placeholder });
+      this.agyCode.set_masked(true);
       this.agyBusy = false;
       this.startAgyLogin(cx);
       cx.timer.every(800, (cx) => {
@@ -255,6 +259,7 @@ export default class BondSettings extends View {
     this.jiraSite = InputState.new({ placeholder: tr("jira.site_placeholder") });
     this.jiraEmail = InputState.new({ placeholder: tr("jira.email_placeholder") });
     this.jiraToken = InputState.new({ placeholder: tr("jira.token_placeholder") });
+    this.jiraToken.set_masked(true);
     this.jiraAgentsEnabled = true;
     this.jiraBusy = false;
     this.jiraError = null;
@@ -264,6 +269,11 @@ export default class BondSettings extends View {
     // LOOP P1 (issue #2): the loop defaults (GET/PUT /settings/loop).
     this.loopMax = InputState.new({ value: "10", placeholder: "10" });
     this.loopStall = InputState.new({ value: "3", placeholder: "3" });
+    this.loopRoles = {};
+    for (const role of ["lead", "developer", "reviewer"]) {
+      this.loopRoles[role] = { agent: null, model: InputState.new({ placeholder: tr("loop.model") }) };
+    }
+    this.loopReviews = InputState.new({ value: "3" });
     this.loopMsg = null;
     this.loopLoaded = false;
     this.doctor = null; // GET /doctor: informe de doctor sin secretos
@@ -319,6 +329,14 @@ export default class BondSettings extends View {
           if (d) {
             this.loopMax.set_value(String(d.max_iterations));
             this.loopStall.set_value(String(d.stall_iterations));
+            const team = await api("/settings/loop/team");
+            if (team?.max_reviews) {
+              this.loopReviews.set_value(String(team.max_reviews));
+              for (const [name, role] of Object.entries(this.loopRoles)) {
+                role.agent = team[name]?.agent ?? null;
+                role.model.set_value(team[name]?.model ?? "");
+              }
+            }
           }
         } catch {}
         cx.notify();
@@ -1551,7 +1569,6 @@ export default class BondSettings extends View {
       .child(this.versionsBlock())
       .child(this.doctorBlock())
       .child(this.diagnoseBlock())
-      .child(this.loopBlock())
       .child(this.favoritesBlock())
       .child(this.hostBrowserBlock())
       .child(this.cleanupBlock())
@@ -1572,7 +1589,20 @@ export default class BondSettings extends View {
       .child(control)
       .child(div().flex_1().min_w(0).text_size(UI.text.tiny).text_color(t.dim).child(hint));
     return v_flex().id("loop-block").gap(8)
-      .child(div().text_size(UI.text.body).font_semibold().text_color(t.foreground).child(tr("loop.title")))
+      .child(this.sectionTitle(tr("loop.team"), tr("loop.local")))
+      .children(Object.entries(this.loopRoles).map(([name, role]) => v_flex().gap(4).py(4)
+        .child(h_flex().items_center().flex_wrap().gap(6)
+          .child(div().w(136).text_size(UI.text.small).text_color(t.muted).child(tr("loop." + name)))
+          .children([null, "pi", "claude", "codex", "copilot", "agy"].map(agent =>
+            this.button("loop-" + name + "-" + (agent || "inherit"), agent || tr("loop.inherit"), role.agent === agent, cx => {
+              if (agent !== role.agent) role.model.set_value("");
+              role.agent = agent;
+              cx.notify();
+            }))))
+        .when(Boolean(role.agent && role.agent !== "agy"), el => el.child(
+          Input.new(role.model).h(28).px(9).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12)))))
+      .child(row(tr("loop.limit"), input(this.loopReviews), "1–10"))
+      .child(div().pt(12).text_size(UI.text.body).font_semibold().child(tr("loop.free")))
       .child(row(tr("loop.iterations"), input(this.loopMax), tr("loop.iterations_hint")))
       .child(row(tr("loop.stall"), input(this.loopStall), tr("loop.stall_hint")))
       .child(h_flex().gap(10).items_center()
@@ -1583,8 +1613,18 @@ export default class BondSettings extends View {
   saveLoop(cx) {
     const num = (st) => Number(String(st.value() ?? "").trim());
     const body = { max_iterations: num(this.loopMax), stall_iterations: num(this.loopStall) };
+    const team = { max_reviews: num(this.loopReviews) };
+    if (![body.max_iterations, body.stall_iterations, team.max_reviews].every(n => Number.isInteger(n) && n > 0 && n <= 1000) || team.max_reviews > 10) {
+      this.loopMsg = { error: true, text: tr("loop.invalid") };
+      cx.notify();
+      return;
+    }
+    for (const [name, role] of Object.entries(this.loopRoles)) {
+      team[name] = { agent: role.agent, model: role.agent && role.agent !== "agy" ? role.model.value().trim() || null : null };
+    }
     cx.spawn(async (cx) => {
       try {
+        await api("/settings/loop/team", { method: "PUT", body: team });
         const d = await api("/settings/loop", { method: "PUT", body });
         this.loopMax.set_value(String(d.max_iterations));
         this.loopStall.set_value(String(d.stall_iterations));
@@ -1678,7 +1718,7 @@ export default class BondSettings extends View {
 
   navItem(id, label, active, mark, onClick) {
     const t = theme();
-    return h_flex().id(`nav-${id}`).h(30).px(10).gap(8).items_center().rounded(UI.radius).cursor_pointer()
+    return focusable(h_flex().id(`nav-${id}`), t).flex_none().h(30).px(10).gap(8).items_center().rounded(UI.radius).cursor_pointer()
       .bg(active ? t.selected : t.popover)
       .hover((st) => st.bg(active ? t.selected : t.hover))
       .on_click((_e, cx) => onClick(cx))
@@ -1708,6 +1748,7 @@ export default class BondSettings extends View {
       jira: () => this.jiraSection(),
       integrations: () => this.integrationsWizardSection(),
       image: () => this.imageSection(),
+      loop: () => this.loopBlock(),
       advanced: () => this.advancedSection(),
     }[current]();
     const actions = [];
@@ -1726,14 +1767,16 @@ export default class BondSettings extends View {
         .child(div().flex_1().text_size(UI.text.title + 2).font_family(UI.fontSans).font_semibold()
           .child(wizard ? tr("wizard.title") : tr("settings.title")))
         .when(wizard, (el) => el.child(div().text_size(UI.text.small).text_color(t.dim).child(tr("common.step", { step: this.step, total: WIZARD_STEPS.length }))))
-        .child(div().id("settings-close").w(24).h(24).rounded(UI.radius).flex().items_center().justify_center()
+        .child(focusable(div().id("settings-close"), t).w(24).h(24).rounded(UI.radius).flex().items_center().justify_center()
           .text_color(t.muted).cursor_pointer().hover((st) => st.bg(t.hover).text_color(t.foreground))
           .tooltip(tr("settings.close_tip"))
           .on_click(() => closeOverlay(props().overlay)).child("✕")))
       .child(h_flex().flex_1().min_h(0).items_start()
-        .child(v_flex().id("settings-nav").w(176).flex_none().h_full().p(8).gap(2).border_r_1().border_color(t.border).children(nav))
-        .child(v_flex().id("settings-body").flex_1().min_w(0).h_full().p(20).gap(14).overflow_y_scrollbar()
-          .when(Boolean(this.loadError), (el) => el.child(div().text_size(UI.text.small).text_color(t.blocked).child(`API: ${this.loadError}`)))
+        .child(v_flex().id("settings-nav").overflow_y_scrollbar().w(176).flex_none().h_full().p(8).gap(2).border_r_1().border_color(t.border).children(nav))
+        .child(v_flex().id(`settings-body-${current}`).flex_1().min_w(0).h_full().p(20).gap(14).overflow_y_scrollbar()
+          .when(Boolean(this.loadError), (el) => el.child(h_flex().gap(8).items_center()
+            .child(div().id("settings-load-error").flex_1().min_w(0).truncate().tooltip(this.loadError).text_size(UI.text.small).text_color(t.blocked).child(this.loadError))
+            .child(this.button("settings-retry", tr("login.retry"), false, (cx) => this.load(cx)))))
           .child(body)
           .when(Boolean(this.error), (el) => el.child(div().id("settings-error").text_size(UI.text.small).text_color(t.blocked).child(this.error)))
           .when(pending.length > 0, (el) => el.child(this.note(tr("wizard.pending", { items: pending.join(" · ") }))))))
@@ -1753,7 +1796,7 @@ export default class BondSettings extends View {
 
   button(id, text, primary, action) {
     const t = theme();
-    return h_flex().id(id).h(UI.button).px(10).items_center().rounded(UI.radius).border_1()
+    return focusable(h_flex().id(id), t).h(UI.button).px(10).items_center().rounded(UI.radius).border_1()
       .border_color(primary ? t.solid : t.border).bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : t.foreground).text_size(UI.text.small).font_family("JetBrains Mono").font_medium()
       .cursor_pointer().hover((s) => s.opacity(0.85)).on_click((_e, cx) => action(cx)).child(text);
@@ -2065,7 +2108,7 @@ export default class BondSettings extends View {
       .child(h_flex().flex_none().items_center().child(div().flex_1().text_size(UI.text.title + 2).font_semibold().child(title))
         .child(div().text_size(UI.text.small).text_color(t.dim).child("Esc")))
       .child(v_flex().id("bond-settings-dialog-body").flex_1().min_h(0).gap(10).pr(4).overflow_y_scrollbar().children(body))
-      .when(Boolean(this.error), (el) => el.child(div().flex_none().text_size(UI.text.small).text_color(t.blocked).child(this.error)))
+      .when(Boolean(this.error), (el) => el.child(div().id("dialog-error").flex_none().truncate().tooltip(this.error).text_size(UI.text.small).text_color(t.blocked).child(this.error)))
       .child(h_flex().flex_none().pt(8).gap(8).justify_end().children(actions));
   }
 
@@ -2079,7 +2122,7 @@ export default class BondSettings extends View {
       return this.renderDialog(tr("cred.title", { agent: p.agent }), [
         div().text_size(11.5).text_color(t.dim).child(tr("cred.advanced_intro")),
         Input.new(this.provider).h(32).px(10).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5),
-        Textarea.new(this.config).h(150).p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12),
+        Textarea.new(this.config).flex_none().w_full().p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12),
       ], [
         this.button("cred-back", tr("cred.back"), false, () => closeOverlay(p.overlay)),
         this.button("cred-mode", tr("cred.use_form"), false, (cx) => this.toggleMode(cx)),
@@ -2106,7 +2149,7 @@ export default class BondSettings extends View {
       ...(this.piListError
         ? [div().id("pi-list-error").text_size(11).text_color(t.blocked).child(this.piListError),
            label(tr("pi.models_label")),
-           Textarea.new(this.piModels).h(72).p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12)]
+           Textarea.new(this.piModels).flex_none().w_full().p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12)]
         : []),
       ...(this.piModelList
         ? [div().text_size(11).text_color(t.dim)
@@ -2186,7 +2229,7 @@ export default class BondSettings extends View {
       return this.renderDialog(tr("cred.title", { agent: p.agent }), [
         div().text_size(11.5).text_color(t.dim).child(tr("cred.paste_intro")),
         Input.new(this.provider).h(32).px(10).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12.5),
-        Textarea.new(this.config).h(150).p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12),
+        Textarea.new(this.config).flex_none().w_full().p(8).rounded(8).border_1().border_color(t.input).bg(t.background).text_size(12),
       ], [
         this.button("cred-back", tr("cred.back"), false, () => closeOverlay(p.overlay)),
         this.button("cred-save", this.busy ? tr("common.saving") : tr("common.save"), true, (cx) => this.saveCredential(cx)),

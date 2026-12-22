@@ -148,7 +148,8 @@ describe('bond-board model (P3 criteria 1 and 2)', () => {
     assert.strictEqual(by('t-ready').containerCommand, null);
 
     const cols = model.groupByColumn(cards);
-    assert.deepStrictEqual(cols.find((c: { id: string }) => c.id === 'waiting').cards.map((c: { id: string }) => c.id), ['t-b', 't-w']);
+    assert.deepStrictEqual(cols.find((c: { id: string }) => c.id === 'waiting').cards.map((c: { id: string }) => c.id), ['t-w', 't-b'],
+      'an agent waiting for a reply precedes a mechanical block');
     assert.deepStrictEqual(cols.find((c: { id: string }) => c.id === 'finished').cards.map((c: { id: string }) => c.id), ['t-pr']);
   });
 
@@ -759,12 +760,45 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     assert.ok(board.includes('card-issue-jira-corp-vel-7') && board.includes('"VEL-7"') && board.includes('"AZ"') && board.includes('"GH"'));
     assert.ok(!board.includes('Haz clic para') && !board.includes('"repo:"') && !board.includes('historia:'));
     assert.ok(board.includes('"acme/P/api"'), 'repo de Azure abreviado, no la URL');
+    const linked = [{ ...tickets[0], depends_on: [] }, { ...tickets[1], depends_on: ['t-ready'] }];
+    const map = specOf('bond-board', 'ticket-graph', {}, [
+      ...BOARD, ['this.mapOpen = false;', 'this.mapOpen = true; this.inspected = "t-ready";'],
+      [JSON.stringify(withJira), JSON.stringify(linked)],
+    ]);
+    for (const id of ['map-node-t-ready', 'map-node-t-run', 'map-repos', 'edit-links']) assert.ok(map.includes(id), id);
+    assert.ok(!map.includes('col-cards-ready'));
+    const preview = specOf('bond-agents', 'ticket-preview', {}, [
+      ['this.tickets = [];', `this.tickets = ${JSON.stringify(linked)}; setShared("bond.board.inspect", "t-ready");`],
+      ['    this.refresh(cx);\n    cx.timer', '    cx.timer'],
+    ]);
+    for (const id of ['ticket-preview', 'preview-map', 'preview-ticket-t-run']) assert.ok(preview.includes(id), id);
+    const question = specOf('bond-agents', 'agent-question', {}, [
+      ['this.tickets = [];', 'this.tickets = [{id:"t",title:"Events",status:"waiting"}]; setShared("bond.board.inspect", "t");'],
+      ['this.runs = [];', 'this.runs = [{id:"r",ticket_id:"t",state:"waiting",failure_reason:"Esperando respuesta: Kevin"}];'],
+      ['this.teamStatusByRun = {};', 'this.teamStatusByRun = {r:[{repo:"api",agent:{name:"Kevin",kind:"codex",status:"blocked",question:"Which event?",pane:"local"}}]};'],
+      ['    this.refresh(cx);\n    cx.timer', '    cx.timer'],
+    ]);
+    for (const text of ['Which event?', 'Reply to Kevin', 'preview-answer']) assert.ok(question.includes(text), text);
+    assert.ok(!question.includes('Kevin · Kevin'));
     // La acción principal aparece al pasar el ratón.
     const hover = specOf('bond-board', 'main-hover', {}, [...BOARD, ['this.boardMode = "kanban";', 'this.boardMode = "kanban"; this.hoveredCard = "t-ready";']]);
     assert.ok(hover.includes('card-act-t-ready') && hover.includes('Launch…'));
     // Filtrar por columna (contadores de la barra de título): solo esa, con la vuelta a todas.
     const only = specOf('bond-board', 'main-only', {}, [...BOARD, ['this.loaded = true;', 'this.loaded = true; setShared("bond.board.filter", { column: "running" });']]);
     assert.ok(only.includes('card-t-run') && !only.includes('card-t-ready') && !only.includes('col-ready') && only.includes('col-show-all') && only.includes('Show all columns'));
+    assert.ok(only.indexOf('col-show-all') < only.indexOf('col-cards-running'));
+    const many = Array.from({ length: 100 }, (_, i) => ({ ...tickets[0], status: 'ready', id: 'bulk-' + i }));
+    const bulk: Array<[string, string]> = [
+      ...BOARD.slice(1), ['this.tickets = [];', `this.tickets = ${JSON.stringify(many)}; this.columnsWidth = 460;`],
+    ];
+    const crowded = specOf('bond-board', 'main-crowded', {}, bulk);
+    for (const id of ['col-heading-ready', 'col-cards-ready', 'card-bulk-0', 'col-next-ready']) assert.ok(crowded.includes(id), id);
+    assert.ok(!crowded.includes('card-bulk-99') && !crowded.includes('col-prev-ready'));
+    const lastPage = specOf('bond-board', 'main-crowded-last', {}, [
+      ...bulk,
+      ['this.laneQuery = laneQuery;\n      this.lanePages = {};', 'this.laneQuery = laneQuery; this.lanePages = { ready: 8 };'],
+    ]);
+    assert.ok(lastPage.includes('card-bulk-99') && lastPage.includes('col-prev-ready') && !lastPage.includes('col-next-ready'));
     // Tablero sin tickets: «Listos» abierta con su pista (no «arrastra»).
     const empty = specOf('bond-board', 'main-empty', {}, [['this.loaded = false;', 'this.loaded = true;'], ['    this.refresh(cx);\n    cx.timer', '    cx.timer'], ['    this.checkSetup(cx);\n', '']]);
     assert.ok(empty.includes('No pending tasks') && empty.includes('+ New ticket') && !empty.includes('arrastra'));
@@ -776,6 +810,15 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     assert.ok(!/ wait"/.test(bar) && !bar.includes('count-error'), 'sin «wait»; «con error» solo si hay');
     assert.ok(specOf('bond-titlebar', 'main-bar-f', {}, STATS('ready')).includes('Clear the filter'));
 
+    const narrow = specOf('bond-titlebar', 'narrow', {}, [...STATS(null),
+      ['this.seenStats = null;', 'this.seenStats = null; this.barWidth = 640; setShared("bond.supervisor_pending", 105);'],
+    ]);
+    for (const id of ['bt-columns', 'btn-new-ticket', 'bt-settings', 'bt-agents', 'bt-supervisor', '99+']) assert.ok(narrow.includes(id), id);
+    assert.ok(!narrow.includes('bond-metrics-banner'));
+    const popup = specOf('bond-titlebar', 'columns', {view: 'columns'}, [
+      ['this.view = props()?.view ?? "bar";', 'this.view = "columns"; setShared("bond.board_stats", {counts: {ready: 100, error: 1}});'],
+    ]);
+    for (const id of ['column-filters', 'count-ready', 'count-running', 'count-waiting', 'count-finished', 'count-error']) assert.ok(popup.includes(id), id);
     // Barra de estado: Azure y Jira configurados.
     const st = specOf('bond-status', 'main-status', {}, [['this.state = { api: null, github: null, runs: null };', `this.state = ${JSON.stringify({ api: { ok: true }, github: { configured: true, login: 'octo' }, runs: [], azure: { configured: true, org_url: 'https://dev.azure.com/acme' }, jira: { configured: true, site: 'https://corp.atlassian.net' } })}; return;`]]);
     assert.ok(st.includes('st-azure') && st.includes('Azure: acme') && st.includes('st-jira') && st.includes('Jira: corp'));
@@ -891,11 +934,35 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     assert.match(scratchSpec, /check passed/);
     assert.ok(scratchSpec.includes('kind-scratch') && scratchSpec.includes('kind-pr') && scratchSpec.includes('From scratch') && scratchSpec.includes('From a PR'));
 
+    assert.ok(scratchSpec.includes('kind-folder') && scratchSpec.includes('Local folder'));
+    const folder = spec([['"view":"create"', '"view":"create-dockerless"']]);
+    for (const id of ['create-block-1', 'create-block-2', 'create-block-3', 'folder-path', 'ticket-supervisable',
+      'Timeout min', 'ticket-host-model', 'agent-pi', 'agent-claude', 'agent-codex', 'agent-copilot', 'agent-agy',
+      'create-summary', 'dlg-create', 'local sessions', 'ticket-loop']) assert.ok(folder.includes(id), id);
+    for (const id of ['src-github', 'repo-list', 'pr-list', 'opts-toggle', 'ticket-bondify', 'ticket-docker', 'ticket-loop-off']) {
+      assert.ok(!folder.includes(id), id);
+    }
+
     // 2. Modo «Desde una PR»: lista con loading/error/vacío, chip de host y PR de fork deshabilitada.
     const prList = spec([
-      ['this.createKind = "scratch";', 'this.createKind = "pr";'],
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
       ['this.prResults = null;', 'this.prResults = [{ url: "https://github.com/org/api/pull/42", host: "github", number: 42, title: "Arreglar login", repo_label: "org/api", draft: false }, { url: "https://dev.azure.com/acme/P/_git/web/pullrequest/9", host: "azure", number: 9, title: "Fork PR", repo_label: "acme/P/web", is_fork: true }];'],
     ]);
+    const page = (index: number, query: string | null) => spec([
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
+      ['this.prResults = null;', `this.prResults = Array.from({length: 61}, (_, i) => ({ host: "github", url: "https://github.com/org/api/pull/" + i, number: i, title: "Result-" + i }));
+        this.pages = {"pr-list": {query: ${JSON.stringify(query)}, page: ${index}}};`],
+    ]);
+    const end = page(12, null);
+    assert.ok(end.includes('Result-60') && end.includes('pr-list-first') && !end.includes('pr-list-next'));
+    const changed = page(12, 'old query');
+    assert.ok(changed.includes('Result-0') && changed.includes('pr-list-last') && !changed.includes('Result-60'));
+    const retry = spec([
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
+      ['this.prResults = null;', 'this.prResults = [];'],
+      ['this.prSearchErrors = {};', 'this.prSearchErrors = {api: "HTTP 503"};'],
+    ]);
+    assert.ok(retry.includes('pr-retry') && retry.includes('HTTP 503'));
     assert.ok(prList.includes('pr-list') && prList.includes('Arreglar login') && prList.includes('#42'));
     assert.ok(prList.includes('"GitHub"') && prList.includes('"Azure"'));
     assert.ok(prList.includes('fork, read-only'), 'PR de fork deshabilitada con motivo');
@@ -906,7 +973,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
 
     // 3. PR elegida: rellena Qué (título/historia editables), fija Dónde (sin buscador ni base editable) y resumen «PR #n · rama X → base».
     const prPicked = spec([
-      ['this.createKind = "scratch";', 'this.createKind = "pr";'],
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
       ['this.pickedPr = null;', 'this.pickedPr = { kind: "pr", host: "github", url: "https://github.com/org/api/pull/42", repo_url: "https://github.com/org/api.git", repo_label: "org/api", number: 42, title: "Arreglar login", body: "Detalle", head: "feat/login", base: "main", state: "open", is_fork: false, is_hub: false };'],
       ['this.prChoosing = true;', 'this.prChoosing = false;'],
     ]);
@@ -917,7 +984,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
 
     // 4. Rama sin PR y hub: resumen «rama X → base» y «hub» (y Motor de equipo al abrir Opciones).
     const branchHub = spec([
-      ['this.createKind = "scratch";', 'this.createKind = "pr";'],
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
       ['this.pickedPr = null;', 'this.pickedPr = { kind: "branch", host: "github", url: "https://github.com/org/hub/tree/feat/x", repo_url: "https://github.com/org/hub.git", repo_label: "org/hub", title: "feat/x", body: "", head: "feat/x", base: "main", state: "open", is_fork: false, is_hub: true };'],
       ['this.prChoosing = true;', 'this.prChoosing = false;'],
       ['this.optionsOpen = false;', 'this.optionsOpen = true;'],
@@ -927,7 +994,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
 
     // 5. P5: PR de un repo con hubs propuestos -> selector 'Hub' + 'Ninguno (solo este repo)', lista de repos del hub y resumen.
     const repoWithHubs = spec([
-      ['this.createKind = "scratch";', 'this.createKind = "pr";'],
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
       ['this.pickedPr = null;', 'this.pickedPr = { kind: "pr", host: "azure", url: "https://dev.azure.com/veltechai/NAVIS/_git/api/pullrequest/17", repo_url: "https://dev.azure.com/veltechai/NAVIS/_git/api", repo_label: "veltechai/NAVIS/api", number: 17, title: "Vertical", body: "", head: "feat/v", base: "develop", state: "open", is_fork: false, is_hub: false, hubs: [{ url: "https://dev.azure.com/veltechai/NAVIS/_git/ismHUB", name: "ismHUB" }], hub: { url: "https://dev.azure.com/veltechai/NAVIS/_git/ismHUB", name: "ismHUB", base: "develop", repos: [{ name: "api", url: "https://dev.azure.com/veltechai/NAVIS/_git/api", base: "develop", branch_exists: true, pr_url: "https://dev.azure.com/veltechai/NAVIS/_git/api/pullrequest/17" }, { name: "web", url: "https://dev.azure.com/veltechai/NAVIS/_git/web", base: "develop", branch_exists: false, pr_url: null }] } }; this.pickedPrHub = "https://dev.azure.com/veltechai/NAVIS/_git/ismHUB";'],
       ['this.prChoosing = true;', 'this.prChoosing = false;'],
     ]);
@@ -978,7 +1045,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     const agents = settings('dlg-agents', { view: 'settings', section: 'agents' }, [withSetup(SETUP()), withCreds(CREDS_PI), withConn('ok')]);
     assert.match(agents, /check passed/);
     assert.ok(agents.includes('"Settings"') && agents.includes('bond-settings-dialog'));
-    for (const id of ['orchestrator', 'agents', 'github', 'azure', 'jira', 'image', 'advanced']) assert.ok(agents.includes(`nav-${id}`), `sección ${id}`);
+    for (const id of ['orchestrator', 'agents', 'loop', 'github', 'azure', 'jira', 'image', 'advanced']) assert.ok(agents.includes(`nav-${id}`), `sección ${id}`);
     assert.ok(!/W-P\d|\(D\d+\)/.test(agents), 'sin códigos internos en pantalla');
     // Agentes: solo los elegidos, con estado y una acción; el resto para añadir.
     assert.ok(agents.includes('agent-row-pi') && agents.includes('agent-row-claude') && !agents.includes('agent-row-codex'));
@@ -1122,6 +1189,8 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     // 7. Quién lo abre: la barra de título, la de estado y el aviso del tablero, como diálogo;
     //    y el tablero ofrece el asistente una vez por sesión.
     // Avanzado: los repos favoritos del alta (★), cada uno con ✕ para quitarlo.
+    const loop = settings('dlg-loop', { view: 'settings', section: 'loop' }, [withSetup(SETUP()), withConn('ok')]);
+    for (const id of ['loop-lead-inherit', 'loop-developer-pi', 'loop-reviewer-codex', 'loop-save']) assert.ok(loop.includes(id), id);
     const favNone = settings('dlg-fav-none', { view: 'settings', section: 'advanced' }, [withSetup(SETUP()), withConn('ok')]);
     assert.ok(favNone.includes('Favorite repos') && favNone.includes('No favorites'));
     const favs = settings('dlg-fav', { view: 'settings', section: 'advanced' }, [withSetup(SETUP()), withConn('ok'),
@@ -1552,6 +1621,36 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
         assert.strictEqual(fs.readFileSync(path.join(modsDir, m, f), 'utf8'), a, `${f} differs between ${mods[0]} and ${m}`);
       }
     }
+  });
+
+  it('keeps actionable validation errors and hides credentials and transport details', async () => {
+    const source = fs.readFileSync(path.join(modsDir, 'bond-board', 'api.js'), 'utf8')
+      .replace(/^import .*$/gm, '').replace(/^export /gm, '');
+    const client = new Function('readTextFile', 'home', 'language', 'tr', 'CONFIG', 'fetch',
+      source + '\nreturn {api, apiUrl};');
+    let reads = 0;
+    let status = 400;
+    let error = "Field 'host_path' must exist";
+    const { api, apiUrl } = client((file: string) => {
+      if (file.endsWith('api-url')) return 'http://demo:private@localhost:9010/v1?opaque=private';
+      reads++;
+      return 'fake-credential';
+    }, () => '/test', () => 'en', enT, {}, () => {
+      if (!status) throw new Error('failed URL with private query');
+      return {ok: false, status, text: () => JSON.stringify({error})};
+    });
+    await assert.rejects(api('/tickets'), /Field 'host_path' must exist/);
+    assert.equal(apiUrl(), 'http://localhost:9010/v1');
+    for (error of ['Authorization: Bearer private', 'invalid fake-credential', 'trace\nprivate', 'x'.repeat(240)]) {
+      await assert.rejects(api('/tickets'), /^Error: Check the input and try again. \(HTTP 400\)$/);
+    }
+    status = 401;
+    await assert.rejects(api('/tickets'), /credentials.*HTTP 401/);
+    status = 503;
+    await assert.rejects(api('/tickets'), /Try again.*HTTP 503/);
+    assert.equal(reads, 2, 'refreshes credentials after HTTP 401');
+    status = 0;
+    await assert.rejects(api('/tickets'), /^Error: Cannot reach the orchestrator.*try again\.$/);
   });
 
   it('the mods read the token from its file and never carry one; only loopback API', () => {
@@ -2109,7 +2208,7 @@ describe('cabecera de sesión en una línea (2026-11-23)', () => {
   it('a la vista solo volver, estado, título, rama, Shell, la acción principal y «⋯»', () => {
     assert.match(bar, /iconBtn\("btn-back-to-kanban", "←", tr\("bond-board\.session\.back"\)/);
     assert.match(bar, /\.when\(Boolean\(primary\), \(el\) => el\.child\(this\.button\(`session-\$\{primary\[0\]\}-\$\{card\.id\}`/);
-    assert.match(bar, /props: \{ view: "card-menu", cardId: card\.id, card, session: true \}/);
+    assert.match(bar, /props: \{ view: "card-menu", cardId: card\.id, card, session: true, showShell: room < 530 \}/);
     for (const gone of ['"danger"', 'session-delete-', 'session-cancel-', 'Terminado…', 'containerCommand)', '📋']) {
       assert.ok(!bar.includes(gone), `la cabecera ya no lleva ${gone} (va en el menú «⋯»)`);
     }
@@ -2165,7 +2264,8 @@ it('a picked theme sets the appearance, the same in the welcome and in «Tema»'
   assert.strictEqual(appearanceFor({ light: false }), 'dark', 'a dark theme keeps Bond dark');
   // «Tema» writes the appearance with the theme, and «Cancelar» puts both back.
   assert.match(barSrc, /useTheme\(slug\);\n\s*await writeAppearance\(mode\);/, 'a downloaded theme sets its appearance');
-  assert.match(barSrc, /useTheme\(p\.before \?\? "bond", cx, p\.beforeMode \?\? "system"\)/, '«Cancelar» restores theme and mode');
+  assert.match(barSrc, /useTheme\(p\.beforeLight\);\s+useTheme\(p\.beforeDark\);/, 'restore both themes');
+  assert.match(barSrc, /await writeAppearance\(p\.beforeMode \?\? "system"\);\s+closeOverlay\(p\.overlay\)/);
   assert.match(barSrc, /beforeMode: currentMode\(settings\(\)\)/);
   // The Agentes button shows the robot.
   const robot = fs.readFileSync(path.join(repoRoot, 'defaults', 'frame', 'welcome', 'bot.svg'), 'utf8');

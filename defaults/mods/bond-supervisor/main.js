@@ -63,9 +63,9 @@
 // sesión con { auto: true }.
 import { View, div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
-import { theme, run, shared, setShared, panes, layout, spaces, props, openOverlay, closeOverlay, notify, t as tr } from "herdr";
+import { theme, run, shared, setShared, panes, layout, props, openOverlay, closeOverlay, notify, t as tr } from "herdr";
 import { api } from "./api.js";
-import { UI, stateColor } from "./brand.js";
+import { UI, stateColor, focusable } from "./brand.js";
 import {
   SUPERVISOR_AGENTS,
   VIGILIA_INTERVAL_MIN,
@@ -105,7 +105,6 @@ import {
   openPlan,
   placeAllowed,
   openReferenceTicket,
-  restoreSteps,
   setTranslator,
 } from "./model.js";
 
@@ -163,6 +162,7 @@ export default class BondSupervisor extends View {
     // abrir/volver (la conversación ocurre en la consola central).
     this.embedded = this.view === "sidebar";
     this.handle = cx.focus_handle();
+    if (p.overlay) this.handle.focus();
     if (this.view === "settings") {
       this.initSettings(cx);
       return;
@@ -240,6 +240,7 @@ export default class BondSupervisor extends View {
   handleOpenSignal(cx) {
     const sig = shared(OPEN_KEY) ?? null;
     if (sig === null || sig === (shared(OPEN_HANDLED_KEY) ?? null)) return;
+    if (this.embedded && !shared(RETURN_KEY)) return;
     setShared(OPEN_HANDLED_KEY, sig);
     const ref = openReferenceTicket(shared(RETURN_KEY), shared(SELECTED_TICKET_KEY));
     cx.spawn(async (cx) => {
@@ -254,6 +255,7 @@ export default class BondSupervisor extends View {
    *  (seleccionó otro ticket en el tablero) — entonces esa vista prevalece. openRequestTicket
    *  es la selección capturada al pulsar (undefined: nunca se pidió una apertura). */
   viewSwitched() {
+    if (this.embedded && !shared(RETURN_KEY)) return true;
     if (this.openRequestTicket === undefined) return false;
     return (shared(SELECTED_TICKET_KEY) ?? null) !== this.openRequestTicket;
   }
@@ -262,7 +264,9 @@ export default class BondSupervisor extends View {
    *  si no hay stack, se asume activo — un layout custom no debe quedar sin colocación). */
   supervisorShown() {
     try {
-      const stack = findNode(layout(), "agents-body");
+      const tree = layout();
+      if (findNode(tree, "agents")?.hidden) return false;
+      const stack = findNode(tree, "agents-body");
       if (!stack || typeof stack !== "object") return true;
       return stack.active === "supervisor-panel";
     } catch {
@@ -307,7 +311,7 @@ export default class BondSupervisor extends View {
     if (plan.action === "disabled") {
       this.openError = null;
       this.openHint = tr("bond-supervisor.sidebar.disabled_hint");
-      notify({ title: tr("bond-supervisor.toast.disabled_title"), body: tr("bond-supervisor.toast.disabled_body"), level: "info" });
+      if (!this.embedded) notify({ title: tr("bond-supervisor.toast.disabled_title"), body: tr("bond-supervisor.toast.disabled_body"), level: "info" });
       cx.notify();
       return;
     }
@@ -320,37 +324,6 @@ export default class BondSupervisor extends View {
       return;
     }
     await this.openSession(cx);
-  }
-
-  /** «← Volver al trabajo»: al panel de Agentes y a la disposición previa capturada al entrar
-   *  (restoreSteps: consola y tamaño del tablero, espacio y panel previos). Ningún paso cierra
-   *  terminales ni toca las sesiones de los runs. Si el espacio o el ticket de origen ya no
-   *  siguen, el tablero vuelve solo a kanban (bond-board) y aquí se dice que se volvió al
-   *  tablero. */
-  returnToWork(cx) {
-    const ret = shared(RETURN_KEY);
-    for (const { cmd, args } of restoreSteps(ret)) {
-      try {
-        run(cmd, args);
-      } catch {}
-    }
-    const ticket = ret && typeof ret === "object" ? ret.ticket ?? null : null;
-    const space = ret && typeof ret === "object" ? ret.space ?? null : null;
-    let spaceGone = false;
-    if (space) {
-      try {
-        spaceGone = !(spaces() ?? []).some((s) => s && s.id === space);
-      } catch {
-        spaceGone = false;
-      }
-    }
-    if (spaceGone) {
-      notify({ title: tr("bond-supervisor.toast.back_board_title"), body: tr("bond-supervisor.toast.back_space_gone"), level: "info" });
-    } else if (ticket && (shared(SELECTED_TICKET_KEY) ?? null) === null) {
-      notify({ title: tr("bond-supervisor.toast.back_board_title"), body: tr("bond-supervisor.toast.back_ticket_gone"), level: "info" });
-    }
-    setShared(RETURN_KEY, null);
-    if (cx) cx.notify();
   }
 
   /** «Ir al ticket» desde una propuesta pendiente: se lo pide a bond-board (dueño del dato
@@ -377,12 +350,12 @@ export default class BondSupervisor extends View {
    *  de qué hay detrás sin abrirla: estado, «error» o nada). */
   sectionHeader(t, id, key, title, note) {
     const open = this.expanded[key] === true;
-    return h_flex().id(id).items_center().gap(6).py(2).cursor_pointer()
+    return h_flex().id(id).tooltip([title, note].filter(Boolean).join(" · ")).flex_wrap().items_center().gap(6).py(2).cursor_pointer()
       .hover((s) => s.text_color(t.foreground))
       .on_click((_e, cx) => this.toggleSection(cx, key))
       .child(div().flex_none().w(10).text_size(UI.text.tiny).text_color(t.dim).child(open ? "▾" : "▸"))
       .child(div().flex_1().min_w(0).truncate().text_size(UI.text.small).font_semibold().text_color(t.foreground).child(title))
-      .when(Boolean(note), (el) => el.child(div().id(`${id}-note`).flex_none().text_size(UI.text.tiny).text_color(t.dim).child(note)));
+      .when(Boolean(note), (el) => el.child(div().id(`${id}-note`).min_w(0).max_w_full().truncate().text_size(UI.text.tiny).text_color(t.dim).child(note)));
   }
 
   /** Las notas de las secciones plegables (qué hay detrás sin abrir: estado, «error» o nada).
@@ -420,7 +393,7 @@ export default class BondSupervisor extends View {
       factoriaError: this.factoriaError,
     });
     return v_flex().id("sup-summary").gap(2).p(8).rounded(UI.radius).border_1().border_color(t.border).bg(t.surface)
-      .child(h_flex().items_center().gap(8)
+      .child(v_flex().gap(4)
         .child(div().id("sup-summary-pending").text_size(UI.text.small).font_family(UI.fontSans)
           .text_color(sum.pendingUnknown ? t.blocked : sum.pendingCount > 0 ? t.accent : t.dim)
           .child(sum.pendingUnknown
@@ -429,9 +402,9 @@ export default class BondSupervisor extends View {
         .child(div().id("sup-summary-factoria").text_size(UI.text.small).font_family(UI.fontSans)
           .text_color(sum.factoryUnknown || sum.stuck > 0 ? t.blocked : t.dim)
           .child(sum.factoryUnknown ? tr("bond-supervisor.summary.factory_unknown") : tr("bond-supervisor.summary.factory", { runs: sum.runs, stuck: sum.stuck }))))
-      .when(Boolean(this.actionsError), (el) => el.child(div().id("sup-summary-actions-error").text_size(UI.text.tiny).text_color(t.blocked)
+      .when(Boolean(this.actionsError && !this.loadError), (el) => el.child(div().id("sup-summary-actions-error").text_size(UI.text.tiny).text_color(t.blocked)
         .child(tr("bond-supervisor.summary.actions_error", { error: String(this.actionsError) }))))
-      .when(Boolean(this.factoriaError), (el) => el.child(div().id("sup-summary-factoria-error").text_size(UI.text.tiny).text_color(t.blocked)
+      .when(Boolean(this.factoriaError && !this.loadError), (el) => el.child(div().id("sup-summary-factoria-error").text_size(UI.text.tiny).text_color(t.blocked)
         .child(tr("bond-supervisor.summary.factoria_error", { error: String(this.factoriaError) }))));
   }
 
@@ -639,7 +612,7 @@ export default class BondSupervisor extends View {
         // Arranque pendiente: se dirá «ARRANCANDO» y el refresco colocará el terminal al
         // quedar listo (una sola vez, y solo si la persona sigue en el panel de Supervisor).
         this.awaitingOpen = true;
-        notify({ title: tr("bond-supervisor.toast.starting_title"), body: tr("bond-supervisor.toast.starting_body"), level: "info" });
+        if (!this.embedded) notify({ title: tr("bond-supervisor.toast.starting_title"), body: tr("bond-supervisor.toast.starting_body"), level: "info" });
         return false;
       }
       this.openError = tr("bond-supervisor.toast.not_running", { state: sessionLabel(this.session?.status ?? "stopped") });
@@ -649,7 +622,7 @@ export default class BondSupervisor extends View {
       this.loadError = msg;
       // Sin agente configurado el orquestador responde 400: guiar a Ajustes en vez de reintentar.
       this.openError = /agent|agente/i.test(msg) ? tr("bond-supervisor.toast.open_failed_agent", { error: msg }) : msg;
-      notify({ title: tr("bond-supervisor.toast.open_failed"), body: this.openError, level: "error" });
+      if (!this.embedded) notify({ title: tr("bond-supervisor.toast.open_failed"), body: this.openError, level: "error" });
       return false;
     } finally {
       this.busy = false;
@@ -766,79 +739,79 @@ export default class BondSupervisor extends View {
     const state = typeof session.status === "string" ? session.status : "stopped";
     const tone = stateColor(t, sessionTone(state));
     const running = state === "running";
-    const button = (id, text, primary, enabled, action) => h_flex().id(id).h(26).px(10).items_center().rounded(UI.radius)
+    const button = (id, text, primary, enabled, action) => h_flex().id(id).flex_none().h(26).px(8).items_center().rounded(UI.radius)
       .text_size(12).font_semibold().border_1()
       .border_color(primary ? t.accent : t.border).bg(primary ? t.accent : t.surface).text_color(primary ? t.chrome : t.foreground)
       .when(!enabled, (el) => el.opacity(0.5))
-      .when(enabled, (el) => el.cursor_pointer().on_click((_e, cx) => action(cx)))
+      .when(enabled, (el) => focusable(el, t).cursor_pointer().on_click((_e, cx) => action(cx)))
       .child(text);
     const { vigiliaNote, factoriaNote, reportsNote } = this.sectionNotes();
-    return v_flex().id("bond-supervisor").size_full().p(10).gap(8).bg(t.chrome).text_color(t.foreground).font_family(UI.fontFamily).overflow_y_scrollbar()
-      // Cabecera del lateral: título, estado de la sesión con su punto, volver y ocultar.
-      .child(h_flex().items_center().justify_between().p(2)
-        .child(h_flex().items_center().gap(6)
-          .child(div().text_size(UI.text.small).font_semibold().font_family(UI.fontSans).text_color(t.muted).child(tr("bond-supervisor.sidebar.title")))
-          .child(mono(h_flex().id("sup-session-state").flex_none().items_center().gap(4).text_size(UI.text.tiny).font_semibold().text_color(tone)
-            .child(div().size(6).rounded(3).bg(tone))
-            .child(sessionLabel(state)))))
+    const origin = shared(RETURN_KEY);
+    return v_flex().id("bond-supervisor").size_full().min_h(0).bg(t.chrome).text_color(t.foreground).font_family(UI.fontFamily)
+      .child(v_flex().flex_none().gap(6).p(8).border_b(1).border_color(t.border)
         .child(h_flex().items_center().gap(4)
-          .child(div().id("sup-back").flex_none().h(22).px(8).items_center().rounded(UI.radius).border_1().border_color(t.border)
-            .bg(t.surface).text_size(UI.text.tiny).font_semibold().text_color(t.foreground).cursor_pointer()
-            .hover((s2) => s2.bg(t.hover).text_color(t.foreground))
-            .tooltip(tr("bond-supervisor.sidebar.back.tooltip"))
-            .on_click((_e, cx) => this.returnToWork(cx))
-            .child(tr("bond-supervisor.sidebar.back")))
-          .child(div().id("sup-close").w(24).h(22).rounded(UI.radius).flex().items_center().justify_center()
-            .text_color(t.muted).cursor_pointer().hover((s2) => s2.bg(t.hover).text_color(t.foreground))
+          .child(div().flex_1().font_family(UI.fontSans).font_semibold().text_size(UI.text.small).child(tr("bond-supervisor.sidebar.title")))
+          .child(focusable(div().id("sup-close"), t).flex_none().size(24).rounded(UI.radius).flex().items_center().justify_center()
+            .text_color(t.muted).cursor_pointer().hover((s) => s.bg(t.hover).text_color(t.foreground))
             .tooltip(tr("bond-supervisor.sidebar.close.tooltip"))
-            .on_click(() => {
-              try {
-                run("layout.hide", { id: "agents" });
-              } catch {}
-            })
-            .child("✕"))))
-      // Qué agente es y cómo va.
-      .child(div().id("sup-settings-line").text_size(UI.text.small).text_color(t.muted)
-        .child(!s ? tr("bond-supervisor.panel.checking")
-          : s.agent
-            ? `${tr("bond-supervisor.panel.agent", { agent: s.agent })}${s.model ? tr("bond-supervisor.panel.model", { model: s.model }) : ""}${s.enabled ? tr("bond-supervisor.panel.on") : tr("bond-supervisor.panel.off")}`
-            : tr("bond-supervisor.panel.no_agent")))
-      // La sesión: dónde está su terminal, arrancando, o su error; y API caída si la hubo.
-      .when(Boolean(session.terminal) && running, (el) => el.child(mono(div().id("sup-session-terminal").text_size(UI.text.small).text_color(t.dim)
-        .child(`${tr("bond-supervisor.panel.terminal", { terminal: session.terminal })}${session.startedAt ? tr("bond-supervisor.panel.since", { time: String(session.startedAt).replace("T", " ").slice(0, 16) }) : ""}`))))
-      .when(session.status === "starting", (el) => el.child(div().id("sup-session-starting").text_size(UI.text.small).text_color(stateColor(t, "waiting"))
-        .child(tr("bond-supervisor.sidebar.starting"))))
-      .when(Boolean(session.error), (el) => el.child(div().id("sup-session-error").text_size(UI.text.small).text_color(t.blocked)
-        .child(String(session.error))))
-      .when(Boolean(this.loadError), (el) => el.child(div().id("sup-load-error").text_size(UI.text.small).text_color(t.blocked)
-        .child(tr("bond-supervisor.panel.api_error", { error: String(this.loadError) }))))
-      // Desactivado / fallo de apertura con reintento — sin éxito ficticio.
-      .when(Boolean(this.openHint), (el) => el.child(div().id("sup-disabled-hint").text_size(UI.text.small).text_color(t.dim)
-        .child(String(this.openHint))))
-      .when(Boolean(this.openError), (el) => el.child(v_flex().id("sup-open-error-box").gap(4).p(8).rounded(UI.radius).border_1().border_color(t.blocked).bg(t.surface)
-        .child(div().id("sup-open-error").text_size(UI.text.small).text_color(t.blocked).child(String(this.openError)))
-        .child(h_flex().justify_end()
-          .child(button("sup-open-retry", tr("bond-supervisor.common.retry"), false, !this.busy, (cx) => this.requestOpen(cx))))))
-      // Resumen compacto, decisiones pendientes siempre delante y los controles secundarios
-      // (histórico dentro de las propuestas; vigilia, factoría e informes) plegados tras su
-      // título: se ofrecen bajo demanda y sus errores se ven en la nota («error») sin
-      // confundirse con «nada que hacer».
-      .child(this.renderSummary(t))
-      .child(this.renderActions(t, mono))
-      .child(this.sectionHeader(t, "sup-section-vigilia", "vigilia", tr("bond-supervisor.vigilia.title"), vigiliaNote))
-      .when(this.expanded.vigilia, (el) => el.child(this.renderVigilia(t, mono)))
-      .child(this.sectionHeader(t, "sup-section-factoria", "factoria", tr("bond-supervisor.factoria.title"), factoriaNote))
-      .when(this.expanded.factoria, (el) => el.child(this.renderFactoria(t, mono)))
-      .child(this.sectionHeader(t, "sup-section-informes", "informes", tr("bond-supervisor.section.informes"), reportsNote))
-      .when(this.expanded.informes, (el) => el.child(this.renderReports(t, mono)))
-      .child(div().text_size(UI.text.small).font_family(UI.fontSans).text_color(t.dim)
-        .child(running ? tr("bond-supervisor.sidebar.footer_running") : tr("bond-supervisor.sidebar.footer_idle")))
-      .child(h_flex().pt(2).gap(8).justify_end()
-        .child(button("sup-settings", tr("bond-supervisor.panel.settings"), false, true, () => this.openSettings()))
-        // Sin agente cargado, POST /session/start responde 400: deshabilitar mientras se sabe
-        // que no hay agente (mientras carga se deja pulsar; el error llegará con su guía).
-        .child(button("sup-open", this.busy ? tr("bond-supervisor.panel.opening") : running ? tr("bond-supervisor.panel.resume") : tr("bond-supervisor.panel.open"), true,
-          !this.busy && (this.settings == null || canStartSession(this.settings)), (cx) => this.requestOpen(cx))));
+            .on_click(() => run("layout.hide", { id: "agents" }))
+            .child("✕")))
+        .child(focusable(h_flex().id("sup-back"), t).w_full().h(30).items_center().justify_center().rounded(UI.radius)
+          .border_1().border_color(t.accent).bg(t.selected).text_color(t.foreground)
+          .font_family(UI.fontSans).text_size(12).font_semibold().cursor_pointer()
+          .hover((s) => s.bg(t.hover))
+          .tooltip(tr("bond-supervisor.sidebar.back.tooltip"))
+          .on_click(() => {
+            if (origin) setShared("bond.supervisor.back", origin.at);
+            else run("layout.select", { stack: "agents-body", child: "agents-panel" });
+          })
+          .child(tr(origin?.run ? "bond-supervisor.sidebar.back_ticket" : "bond-supervisor.sidebar.back_board"))))
+      .child(v_flex().id("sup-body").flex_1().min_h(0).p(10).gap(8).overflow_y_scrollbar()
+        .child(mono(h_flex().id("sup-session-state").flex_none().items_center().gap(5).text_size(UI.text.small).font_semibold().text_color(tone)
+          .child(div().size(6).rounded(3).bg(tone))
+          .child(sessionLabel(state))))
+        // Qué agente es y cómo va.
+        .child(div().id("sup-settings-line").text_size(UI.text.small).text_color(t.muted)
+          .child(!s ? tr("bond-supervisor.panel.checking")
+            : s.agent
+              ? `${tr("bond-supervisor.panel.agent", { agent: s.agent })}${s.model ? tr("bond-supervisor.panel.model", { model: s.model }) : ""}${s.enabled ? tr("bond-supervisor.panel.on") : tr("bond-supervisor.panel.off")}`
+              : tr("bond-supervisor.panel.no_agent")))
+        // La sesión: dónde está su terminal, arrancando, o su error; y API caída si la hubo.
+        .when(Boolean(session.terminal) && running, (el) => el.child(mono(div().id("sup-session-terminal").text_size(UI.text.small).text_color(t.dim)
+          .child(`${tr("bond-supervisor.panel.terminal", { terminal: session.terminal })}${session.startedAt ? tr("bond-supervisor.panel.since", { time: String(session.startedAt).replace("T", " ").slice(0, 16) }) : ""}`))))
+        .when(session.status === "starting", (el) => el.child(div().id("sup-session-starting").text_size(UI.text.small).text_color(stateColor(t, "waiting"))
+          .child(tr("bond-supervisor.sidebar.starting"))))
+        .when(Boolean(session.error), (el) => el.child(div().id("sup-session-error").text_size(UI.text.small).text_color(t.blocked)
+          .child(String(session.error))))
+        .when(Boolean(this.loadError && !this.openError), (el) => el.child(div().id("sup-load-error").text_size(UI.text.small).text_color(t.blocked)
+          .child(tr("bond-supervisor.panel.api_error", { error: String(this.loadError) }))))
+        // Desactivado / fallo de apertura con reintento — sin éxito ficticio.
+        .when(Boolean(this.openHint), (el) => el.child(div().id("sup-disabled-hint").text_size(UI.text.small).text_color(t.dim)
+          .child(String(this.openHint))))
+        .when(Boolean(this.openError), (el) => el.child(v_flex().id("sup-open-error-box").gap(4).p(8).rounded(UI.radius).border_1().border_color(t.blocked).bg(t.surface)
+          .child(div().id("sup-open-error").text_size(UI.text.small).text_color(t.blocked).child(String(this.openError)))
+          .child(h_flex().justify_end()
+            .child(button("sup-open-retry", tr("bond-supervisor.common.retry"), false, !this.busy, (cx) => this.requestOpen(cx))))))
+        // Resumen compacto, decisiones pendientes siempre delante y los controles secundarios
+        // (histórico dentro de las propuestas; vigilia, factoría e informes) plegados tras su
+        // título: se ofrecen bajo demanda y sus errores se ven en la nota («error») sin
+        // confundirse con «nada que hacer».
+        .child(this.renderSummary(t))
+        .child(this.renderActions(t, mono))
+        .child(this.sectionHeader(t, "sup-section-vigilia", "vigilia", tr("bond-supervisor.vigilia.title"), vigiliaNote))
+        .when(this.expanded.vigilia, (el) => el.child(this.renderVigilia(t, mono)))
+        .child(this.sectionHeader(t, "sup-section-factoria", "factoria", tr("bond-supervisor.factoria.title"), factoriaNote))
+        .when(this.expanded.factoria, (el) => el.child(this.renderFactoria(t, mono)))
+        .child(this.sectionHeader(t, "sup-section-informes", "informes", tr("bond-supervisor.section.informes"), reportsNote))
+        .when(this.expanded.informes, (el) => el.child(this.renderReports(t, mono)))
+        .child(div().text_size(UI.text.small).font_family(UI.fontSans).text_color(t.dim)
+          .child(running ? tr("bond-supervisor.sidebar.footer_running") : tr("bond-supervisor.sidebar.footer_idle")))
+        .child(h_flex().pt(2).gap(8).flex_wrap().justify_end()
+          .child(button("sup-settings", tr("bond-supervisor.panel.settings"), false, true, () => this.openSettings()))
+          // Sin agente cargado, POST /session/start responde 400: deshabilitar mientras se sabe
+          // que no hay agente (mientras carga se deja pulsar; el error llegará con su guía).
+          .child(button("sup-open", this.busy ? tr("bond-supervisor.panel.opening") : running ? tr("bond-supervisor.panel.resume") : tr("bond-supervisor.panel.open"), true,
+            !this.busy && (this.settings == null || canStartSession(this.settings)), (cx) => this.requestOpen(cx)))));
   }
 
   renderSettings() {
@@ -852,7 +825,7 @@ export default class BondSupervisor extends View {
       .text_size(12.5).font_semibold().border_1()
       .border_color(primary ? t.accent : t.border).bg(primary ? t.accent : t.surface).text_color(primary ? t.chrome : t.foreground)
       .when(!enabled, (el) => el.opacity(0.5))
-      .when(enabled, (el) => el.cursor_pointer().on_click((_e, cx) => action(cx)))
+      .when(enabled, (el) => focusable(el, t).cursor_pointer().on_click((_e, cx) => action(cx)))
       .child(text);
     return v_flex().id("bond-supervisor-settings").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .w_full().p(18).gap(10).bg(t.popover).rounded(UI.radiusLg).border_1().border_color(t.border).text_color(t.foreground).font_family(UI.fontFamily)
@@ -954,7 +927,7 @@ export default class BondSupervisor extends View {
       .text_size(12.5).font_semibold().border_1()
       .border_color(primary ? t.accent : t.border).bg(primary ? t.accent : t.surface).text_color(primary ? t.chrome : t.foreground)
       .when(!enabled, (el) => el.opacity(0.5))
-      .when(enabled, (el) => el.cursor_pointer().on_click((_e, cx) => action(cx)))
+      .when(enabled, (el) => focusable(el, t).cursor_pointer().on_click((_e, cx) => action(cx)))
       .child(text);
     return v_flex().id("bond-supervisor").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .w_full().p(14).gap(10).bg(t.popover).rounded(UI.radiusLg).border_1().border_color(t.border).text_color(t.foreground).font_family(UI.fontFamily)
@@ -964,7 +937,7 @@ export default class BondSupervisor extends View {
         .child(mono(h_flex().id("sup-session-state").flex_none().items_center().gap(4).text_size(UI.text.tiny).font_semibold().text_color(tone)
           .child(div().size(6).rounded(3).bg(tone))
           .child(sessionLabel(state))))
-        .child(div().id("sup-close").w(24).h(22).rounded(UI.radius).flex().items_center().justify_center()
+        .child(focusable(div().id("sup-close"), t).w(24).h(22).rounded(UI.radius).flex().items_center().justify_center()
           .text_color(t.muted).cursor_pointer().hover((s2) => s2.bg(t.hover).text_color(t.foreground))
           .on_click(() => closeOverlay(props().overlay))
           .child("✕")))
@@ -1016,13 +989,13 @@ export default class BondSupervisor extends View {
       .when(!this.busyWake && v !== null, (el) => el.cursor_pointer().hover((s2) => s2.bg(t.hover)).on_click((_e, cx) => this.wakeNow(cx)))
       .child(this.busyWake ? tr("bond-supervisor.vigilia.waking_btn") : tr("bond-supervisor.vigilia.wake_now"));
     return v_flex().id("sup-vigilia").gap(4)
-      .child(h_flex().items_center().gap(6)
+      .child(v_flex().gap(6)
         .child(div().flex_1().text_size(UI.text.small).font_semibold().text_color(t.foreground).child(tr("bond-supervisor.vigilia.title")))
         .when(Boolean(v?.running), (el) => el.child(div().id("sup-vigilia-running").flex_none().h(18).px(7).items_center().rounded(UI.radius)
           .bg(stateColor(t, "waiting")).text_color(t.chrome).text_size(UI.text.tiny).font_semibold()
           .child(tr("bond-supervisor.vigilia.waking"))))
         .child(nowBtn))
-      .when(Boolean(this.vigiliaError) && v === null, (el) => el.child(div().id("sup-vigilia-error").text_size(UI.text.small).text_color(t.blocked)
+      .when(!this.loadError && Boolean(this.vigiliaError) && v === null, (el) => el.child(div().id("sup-vigilia-error").text_size(UI.text.small).text_color(t.blocked)
         .child(tr("bond-supervisor.vigilia.error", { error: String(this.vigiliaError) }))))
       .when(!s, (el) => el.child(div().id("sup-vigilia-checking").text_size(UI.text.small).text_color(t.dim)
         .child(tr("bond-supervisor.panel.checking"))))
@@ -1078,16 +1051,16 @@ export default class BondSupervisor extends View {
       .border_color(t.border).bg(t.surface).text_color(t.foreground)
       .when(Boolean(tip), (el) => el.tooltip(tip))
       .when(!enabled, (el) => el.opacity(0.5))
-      .when(enabled, (el) => el.cursor_pointer().hover((s2) => s2.bg(t.hover)).on_click((_e, cx) => action(cx)))
+      .when(enabled, (el) => focusable(el, t).cursor_pointer().hover((s2) => s2.bg(t.hover)).on_click((_e, cx) => action(cx)))
       .child(text);
     return v_flex().id("sup-actions").gap(6)
-      .child(h_flex().items_center().gap(6)
-        .child(div().flex_1().min_w(0).text_size(UI.text.small).font_semibold().text_color(t.foreground).child(tr("bond-supervisor.actions.title")))
+      .child(v_flex().gap(5)
+        .child(div().min_w(0).text_size(UI.text.small).font_semibold().text_color(t.foreground).child(tr("bond-supervisor.actions.title")))
         // Badge del panel: cuántas esperan tu decisión (la barra de título lleva su propio badge).
         .when(pending.length > 0, (el) => el.child(div().id("sup-pending-badge").flex_none().h(18).px(7).items_center().rounded(UI.radius)
           .bg(t.blocked).text_color(t.chrome).text_size(UI.text.tiny).font_semibold()
           .child(tr("bond-supervisor.actions.pending", { count: pending.length })))))
-      .when(Boolean(this.actionsError), (el) => el.child(div().id("sup-actions-error").text_size(UI.text.small).text_color(t.blocked)
+      .when(Boolean(this.actionsError && !this.embedded), (el) => el.child(div().id("sup-actions-error").text_size(UI.text.small).text_color(t.blocked)
         .child(tr("bond-supervisor.actions.error", { error: String(this.actionsError) }))))
       // «Comprobando» antes de la primera carga: sin pendientes NO se dice todavía.
       .when(!this.actionsLoaded && !this.actionsError, (el) => el.child(div().id("sup-actions-checking").text_size(UI.text.small).text_color(t.dim)
@@ -1097,18 +1070,17 @@ export default class BondSupervisor extends View {
         .child(tr("bond-supervisor.actions.empty_loaded"))))
       .children(pending.map((a) => v_flex().id(`sup-action-${a.id}`).gap(3).p(8).rounded(UI.radius).border_1()
         .border_color(a.destructive ? t.blocked : t.border).bg(t.surface)
-        .child(h_flex().items_center().gap(6)
-          .child(div().flex_none().px(6).h(18).items_center().rounded(UI.radius).bg(t.selected).text_size(UI.text.tiny).font_semibold()
+        .child(v_flex().gap(5)
+          .child(div().truncate().tooltip([actionKindLabel(a.kind), a.run_id].filter(Boolean).join(" · ")).px(6).h(18).items_center().rounded(UI.radius).bg(t.selected).text_size(UI.text.tiny).font_semibold()
             .child(`${actionKindLabel(a.kind)}${a.run_id ? ` · ${a.run_id}` : ""}`))
-          .child(mono(div().flex_1().text_size(UI.text.tiny).text_color(t.dim)
+          .child(mono(div().text_size(UI.text.tiny).text_color(t.dim)
             .child(a.created_at ? actionTime(a.created_at) : "")))
-          .child(smallBtn(`sup-approve-${a.id}`, tr("bond-supervisor.actions.approve"), !this.busyAction, (cx) => this.decideAction(cx, a, true)))
-          .child(smallBtn(`sup-reject-${a.id}`, tr("bond-supervisor.actions.reject"), !this.busyAction, (cx) => this.decideAction(cx, a, false))))
+        )
         // El ticket de la propuesta y su «Ir al ticket» (solo navegación: bond-board abre la
         // vista de ese ticket o dice que ya no existe; para volver al Supervisor se usa el
         // botón de la barra de título, que reutiliza la sesión viva).
-        .child(h_flex().items_center().gap(6)
-          .child(mono(div().id(`sup-action-ticket-${a.id}`).flex_1().min_w(0).truncate().text_size(UI.text.tiny).text_color(t.dim)
+        .child(v_flex().gap(5)
+          .child(mono(div().id(`sup-action-ticket-${a.id}`).min_w(0).truncate().tooltip(a.ticket_id || "—").text_size(UI.text.tiny).text_color(t.dim)
             .child(a.ticket_id ? tr("bond-supervisor.actions.ticket", { ticket: a.ticket_id }) : tr("bond-supervisor.actions.no_ticket"))))
           .when(Boolean(a.ticket_id), (el) => el.child(smallBtn(`sup-goto-${a.id}`, tr("bond-supervisor.actions.goto"), true,
             (cx) => this.gotoTicket(a),
@@ -1120,20 +1092,23 @@ export default class BondSupervisor extends View {
         .when(Boolean(a.delegation), (el) => el.child(div().id(`sup-delegate-${a.id}`).text_size(UI.text.small).text_color(t.foreground)
           .child(a.delegation)))
         .when(Boolean(a.reason), (el) => el.child(div().id(`sup-action-reason-${a.id}`).text_size(UI.text.small).text_color(t.muted).font_family(UI.fontSans)
-          .child(a.reason)))))
+          .child(a.reason)))
+        .child(h_flex().gap(4).flex_wrap()
+          .child(smallBtn(`sup-approve-${a.id}`, tr("bond-supervisor.actions.approve"), !this.busyAction, (cx) => this.decideAction(cx, a, true)))
+          .child(smallBtn(`sup-reject-${a.id}`, tr("bond-supervisor.actions.reject"), !this.busyAction, (cx) => this.decideAction(cx, a, false))))))
       // El histórico queda plegado tras su título (bajo demanda); sus filas dicen el resultado
       // de cada decisión (actionOutcome: estado/agente/terminal, o el error del fallo).
       .child(this.sectionHeader(t, "sup-section-historial", "historial", tr("bond-supervisor.actions.history"), history.length > 0 ? String(history.length) : null))
       .when(this.expanded.historial && history.length > 0, (el) => el.child(v_flex().id("sup-history").gap(2)
         .children(history.map((a) => {
           const tone = stateColor(t, actionStatusTone(a.status));
-          return h_flex().id(`sup-action-history-${a.id}`).items_center().gap(6).text_size(UI.text.tiny)
+          return v_flex().id(`sup-action-history-${a.id}`).gap(3).py(4).text_size(UI.text.tiny)
             .child(div().flex_none().w(74).text_color(tone).font_semibold().child(actionStatus(a.status)))
             .child(div().flex_none().text_color(t.muted).child(`${actionKindLabel(a.kind)} · ${a.run_id}`))
             // Las destructivas también quedan marcadas en el histórico.
             .when(Boolean(a.destructive), (el) => el.child(div().id(`sup-history-destructive-${a.id}`).flex_none().text_color(t.blocked).font_semibold()
               .child(destructiveWord())))
-            .child(div().id(`sup-history-outcome-${a.id}`).flex_1().min_w(0).truncate().text_color(t.dim)
+            .child(div().id(`sup-history-outcome-${a.id}`).min_w(0).text_color(t.dim)
               .child(actionOutcome(a)))
             .child(mono(div().flex_none().text_color(t.dim)
               .child(a.executed_at ? actionTime(a.executed_at) : actionTime(a.created_at))));
@@ -1160,11 +1135,11 @@ export default class BondSupervisor extends View {
     const supervisableTag = (ok) => div().flex_none().text_size(UI.text.tiny).text_color(ok ? t.dim : t.blocked)
       .child(ok ? tr("bond-supervisor.factoria.supervisable") : tr("bond-supervisor.factoria.not_supervisable"));
     return v_flex().id("sup-factoria").gap(4)
-      .child(h_flex().items_center().gap(6)
+      .child(v_flex().gap(6)
         .child(div().flex_1().text_size(UI.text.small).font_semibold().text_color(t.foreground).child(tr("bond-supervisor.factoria.title")))
         .child(div().id("sup-factoria-readonly").text_size(UI.text.tiny).text_color(t.dim)
           .child(tr("bond-supervisor.factoria.readonly"))))
-      .when(Boolean(this.factoriaError) && f === null, (el) => el.child(div().id("sup-factoria-error").text_size(UI.text.small).text_color(t.blocked)
+      .when(!this.embedded && Boolean(this.factoriaError) && f === null, (el) => el.child(div().id("sup-factoria-error").text_size(UI.text.small).text_color(t.blocked)
         .child(tr("bond-supervisor.factoria.error", { error: String(this.factoriaError) }))))
       .when(!f, (el) => el.child(div().id("sup-factoria-checking").text_size(UI.text.small).text_color(t.dim)
         .child(tr("bond-supervisor.factoria.checking"))))
@@ -1178,7 +1153,7 @@ export default class BondSupervisor extends View {
         // sección sigue siendo solo lectura y la API la autoridad). Un run SIN attention
         // (respuesta anterior o sin clasificación) se pinta exactamente como hoy.
         .children(f.runs.map((r) => {
-          const row = h_flex().id(`sup-factoria-run-${r.id}`).items_center().gap(6).text_size(UI.text.small)
+          const row = v_flex().id(`sup-factoria-run-${r.id}`).gap(3).text_size(UI.text.small)
             .child(mono(div().flex_none().text_color(t.muted).child(r.id)))
             .child(div().flex_none().text_color(t.dim).child(r.ticket_id))
             .child(div().flex_1().min_w(0).truncate().text_color(t.foreground)
@@ -1199,7 +1174,7 @@ export default class BondSupervisor extends View {
         .child(title("sup-factoria-tickets-title", tr("bond-supervisor.factoria.tickets_title", { count: f.tickets.length })))
         .when(f.tickets.length === 0, (el2) => el2.child(div().id("sup-factoria-tickets-empty").text_size(UI.text.small).text_color(t.dim)
           .child(tr("bond-supervisor.factoria.tickets_empty"))))
-        .children(f.tickets.map((tk) => h_flex().id(`sup-factoria-ticket-${tk.id}`).items_center().gap(6).text_size(UI.text.small)
+        .children(f.tickets.map((tk) => v_flex().id(`sup-factoria-ticket-${tk.id}`).gap(3).text_size(UI.text.small)
           .child(mono(div().flex_none().text_color(t.muted).child(tk.id)))
           .child(div().flex_1().min_w(0).truncate().text_color(t.foreground).child(tk.title))
           .child(supervisableTag(tk.supervisable))))

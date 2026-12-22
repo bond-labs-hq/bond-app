@@ -5,6 +5,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import path from 'node:path';
 import { enT } from './i18n-en.ts';
+import { loadView } from './mod-handlers.ts';
 
 const mods = path.join(import.meta.dirname, '..', '..', 'defaults', 'mods');
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -124,6 +125,7 @@ describe('«Modo loop» in the new-ticket form (LOOP P1)', () => {
   it('sends loop only when ticked, on a hub, with its iterations or «sin límite»', async () => {
     const hub = { title: 't', agent: 'pi', budget: '1', timeout: '0', mode: 'hub', hub: 'https://github.com/o/hub' };
     const repo = { title: 't', agent: 'pi', budget: '1', timeout: '0', mode: 'repo', repo: 'https://github.com/o/r.git' };
+    assert.deepEqual(board.validateNewTicket({ ...repo, host: true, loop: true, loop_unlimited: true }).body.loop, { enabled: true, max_iterations: null });
     assert.strictEqual(board.validateNewTicket(hub).body.loop, undefined, 'unticked: not sent');
     assert.deepStrictEqual(board.validateNewTicket({ ...hub, loop: true, loop_max: '12' }).body.loop, { enabled: true, max_iterations: 12 });
     assert.deepStrictEqual(board.validateNewTicket({ ...hub, loop: true, loop_max: 'x', loop_unlimited: true }).body.loop, { enabled: true, max_iterations: null });
@@ -341,4 +343,236 @@ describe('azure-run: the new-ticket form', () => {
     assert.strictEqual(board.azureChoices(session, T2, SUB_A).subscription, '33333333-3333-3333-3333-333333333333', 'a subscription of another tenant is not kept');
     assert.deepStrictEqual(board.azureChoices({ configured: false }), { tenants: [], tenant: null, subs: [], subscription: null });
   });
+});
+
+describe('create handler: manual and PR tickets', () => {
+  for (const kind of ['scratch', 'pr']) for (const agent of ['pi', 'claude']) {
+    it(`${kind} · ${agent}: validate before saving and ignore a second click while busy`, async () => {
+      const posts: any[] = [];
+      const tasks: Promise<void>[] = [];
+      const cx = { notify() {}, spawn(fn: () => Promise<void>) { tasks.push(fn()); } };
+      const form = loadView('bond-board', {
+        ...board, tr: enT, props: () => ({}), notify() {}, setShared() {}, closeOverlay() {},
+        api: async (route: string, options: any) => { posts.push({ route, ...options }); return {}; },
+      });
+      const field = (v: string) => ({ value: () => v });
+      Object.assign(form, {
+        createKind: kind, agent, mode: 'repo', host: true, supervisable: false, selectedModel: 'container/model',
+        setup: { models: ['container/model'] }, listRepos: [], story: field('first\nsecond'),
+        fields: { title: field(''), repo: field('https://github.com/o/r.git'), issue: field(''),
+          hub: field(''), base: field(''), budget: field('2'), memory: field('8'), timeout: field('0'), loopMax: field('10') },
+      });
+      form.create(cx);
+      assert.ok(form.errors.title);
+      assert.ok(!form.busy && !posts.length);
+      form.fields.title = field('Fix the scroll');
+      if (kind === 'pr') {
+        form.create(cx);
+        assert.ok(form.errors.source_pr_url);
+        form.pickedPr = { url: 'https://github.com/o/r/pull/42' };
+      }
+      form.create(cx);
+      form.create(cx);
+      await Promise.all(tasks);
+      assert.strictEqual(posts.length, 1);
+      const { route, method, body } = posts[0];
+      assert.deepStrictEqual([route, method, body.agent, body.host, body.story], ['/tickets', 'POST', agent, true, 'first\nsecond']);
+      assert.strictEqual(body.source_pr_url, form.pickedPr?.url);
+      assert.equal(body.supervisable, false);
+      assert.ok(!('model' in body) && !('memory_gib' in body));
+    });
+  }
+});
+
+describe('Local folder tickets', () => {
+  const directory = '/tmp/Trabajo de Inés';
+  const story = '  first\n' + 'next\n'.repeat(99);
+
+  function dialog(view: string, rejectFirst = false) {
+    const posts: Record<string, unknown>[] = [];
+    const tasks: Promise<void>[] = [];
+    const focus: unknown[] = [];
+    const cx = {
+      notify() {}, focus_handle() {},
+      spawn(fn: (ctx: unknown) => Promise<void>) { tasks.push(fn(this)); },
+    };
+    const inputs = {
+      new({ value = '' } = {}) {
+        return {
+          on() {}, set_auto_grow() {}, value: () => value,
+          set_value(next: string) { value = next; },
+          focus() { focus.push(this); },
+        };
+      },
+    };
+    const form = loadView('bond-board', {
+      ...board, tr: enT, props: () => ({ view }), notify() {}, setShared() {}, closeOverlay() {},
+      InputState: inputs, TextareaState: inputs, ScrollHandle: { new: () => ({ scroll_to_item(i: number) { focus.push(i); } }) },
+      api: async (route: string, options: any) => {
+        if (route !== '/tickets') return {};
+        posts.push(options.body);
+        if (rejectFirst && posts.length === 1) throw new Error("Field 'host_path' must point to an existing host directory");
+        return {};
+      },
+    });
+    form.init({}, cx);
+    return { form, cx, posts, focus, settle: () => Promise.all(tasks) };
+  }
+
+  for (const agent of ['pi', 'claude']) {
+    for (const host of [false, true]) {
+      it(agent + ' only sends repository settings for the selected destination, host=' + host, async () => {
+        const { form, cx, posts, settle } = dialog('create-dockerless');
+        form.agent = agent;
+        form.fields.title.set_value('Task');
+        form.fields.hostPath.set_value(directory);
+        form.changeKind('scratch', cx);
+        form.fields.repo.set_value('https://github.com/o/r.git');
+        form.fields.memory.set_value('8');
+        form.fields.model.set_value('container/model');
+        form.host = host;
+        form.compressContext = true;
+        form.create(cx);
+        await settle();
+        assert.equal(posts.length, 1);
+        const [body] = posts;
+        assert.equal(body.repo_url, 'https://github.com/o/r.git');
+        assert.equal(body.host, host || undefined);
+        assert.equal(body.memory_gib, host ? undefined : 8);
+        assert.equal(body.model, !host && agent === 'pi' ? 'container/model' : undefined);
+        assert.ok(!('host_path' in body) && !('compress_context' in body));
+      });
+    }
+
+    it(agent + ' keeps the draft and sends the same six fields from either entry', async () => {
+      for (const view of ['create', 'create-dockerless']) {
+        const { form, cx, posts, settle } = dialog(view);
+        assert.equal(form.createKind, view === 'create' ? 'scratch' : 'folder');
+        assert.equal(form.supervisable, true);
+        assert.equal(form.fields.timeout.value(), '0');
+        form.agent = agent;
+        form.fields.title.set_value(' Task ');
+        form.story.set_value(story);
+        form.fields.timeout.set_value('45');
+        form.supervisable = false;
+        form.fields.hostPath.set_value(directory);
+        form.changeKind('scratch', cx);
+        form.fields.repo.set_value('https://github.com/o/r.git');
+        form.fields.memory.set_value('invalid');
+        form.host = true;
+        form.docker = true;
+        form.loop = true;
+        form.changeKind('folder', cx);
+        form.create(cx);
+        form.create(cx);
+        await settle();
+        assert.deepEqual(posts, [{ title: 'Task', agent, story, host_path: directory, timeout_minutes: 45, supervisable: false }]);
+      }
+    });
+  }
+
+  it('submits a folder loop only on request, preserving its limit across type changes', async () => {
+    const { form, cx, posts, settle } = dialog('create-dockerless');
+    form.fields.title.set_value('Loop');
+    form.fields.hostPath.set_value(directory);
+    assert.equal(form.loopAvailable(), true);
+    assert.equal(form.loop, false);
+    form.loop = true;
+    form.loopTouched = true;
+    form.fields.loopMax.set_value('0');
+    form.create(cx);
+    assert.match(form.errors.loop, /1 to 1000/);
+    form.fields.loopMax.set_value('3');
+    form.changeKind('scratch', cx);
+    assert.equal(form.loop, false);
+    form.host = true;
+    assert.equal(form.hostAvailable(), true);
+    assert.equal(form.loopAvailable(), true);
+    form.changeKind('folder', cx);
+    form.create(cx);
+    await settle();
+    assert.deepEqual(posts[0].loop, { enabled: true, max_iterations: 3 });
+    assert.equal(posts[0].host, undefined);
+  });
+
+  it('blocks invalid submissions, focuses a rejected path and retries without losing the draft', async () => {
+    const { form, cx, posts, focus, settle } = dialog('create-dockerless', true);
+    form.create(cx);
+    assert.ok(form.errors.title && form.errors.hostPath);
+    assert.equal(focus.at(-1), form.fields.title);
+    form.fields.title.set_value('Draft');
+    form.story.set_value(story);
+    form.fields.hostPath.set_value('../relative');
+    form.create(cx);
+    assert.match(form.errors.hostPath, /absolute/);
+    form.fields.hostPath.set_value('/missing');
+    form.fields.timeout.set_value('1441');
+    form.create(cx);
+    assert.deepEqual(focus.slice(-2), [4, form.fields.timeout]);
+    assert.equal(form.optionsOpen, false);
+    assert.deepEqual(posts, []);
+    form.fields.timeout.set_value('0');
+    form.create(cx);
+    await settle();
+    assert.equal(form.busy, false);
+    assert.match(form.errors.hostPath, /does not exist/);
+    assert.deepEqual(focus.slice(-2), [2, form.fields.hostPath]);
+    form.fields.hostPath.set_value(directory);
+    form.create(cx);
+    await settle();
+    assert.equal(posts.length, 2);
+    assert.deepEqual(posts[1], { title: 'Draft', agent: 'pi', story, host_path: directory, timeout_minutes: 0, supervisable: true });
+  });
+});
+
+it('opens advanced options, reveals the bottom of the form and focuses invalid memory', () => {
+  const calls: unknown[] = [];
+  const form = loadView('bond-board', { ...board, tr: enT });
+  form.errors = { memory_gib: 'Invalid memory' };
+  form.fields = { memory: { focus: () => calls.push('memory') } };
+  form.createScroll = { scroll_to_item: (index: number) => calls.push(index) };
+  form.revealCreateError();
+  assert.equal(form.optionsOpen, true);
+  assert.deepEqual(calls, [4, 'memory']);
+});
+
+it('keeps edits while resolving a PR and ignores an older response', async () => {
+  const tasks: Promise<void>[] = [];
+  const responses: ((value: unknown) => void)[] = [];
+  const form = loadView('bond-board', {
+    ...board, resolvePullRequest: () => new Promise(resolve => responses.push(resolve)),
+    api() {}, tr: enT,
+  });
+  const control = () => {
+    let value = '';
+    return { value: () => value, set_value: (next: string) => { value = next; } };
+  };
+  form.fields = { title: control() };
+  form.story = control();
+  const cx = { notify() {}, spawn(fn: (ctx: unknown) => Promise<void>) { tasks.push(fn(this)); } };
+  form.resolvePr('https://github.com/o/r/pull/41', cx);
+  form.resolvePr('https://github.com/o/r/pull/42', cx);
+  form.story.set_value('Historia escrita durante la consulta');
+  responses[1]({ number: 42, title: 'PR 42', body: 'Descripción remota' });
+  await tasks[1];
+  responses[0]({ number: 41, title: 'PR anterior', body: 'Descripción anterior' });
+  await tasks[0];
+  assert.equal(form.pickedPr.number, 42);
+  assert.equal(form.fields.title.value(), 'PR 42');
+  assert.equal(form.story.value(), 'Historia escrita durante la consulta');
+});
+
+it('refreshes untouched source text and preserves an explicitly erased description', () => {
+  const form = loadView('bond-board', { ...board, tr: enT });
+  const control = () => {
+    let value = '';
+    return { value: () => value, set_value: (next: string) => { value = next; } };
+  };
+  form.fields = { title: control() };
+  form.story = control();
+  form.fillSourceDraft('First', 'Description');
+  form.story.set_value('');
+  form.fillSourceDraft('Second', 'New description');
+  assert.equal(form.fields.title.value(), 'Second');
+  assert.equal(form.story.value(), '');
 });

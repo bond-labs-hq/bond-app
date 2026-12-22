@@ -1,4 +1,8 @@
 {
+  "connection": "No hay conexión con el orquestador. Comprueba que esté activo y vuelve a intentarlo.",
+  "access": "Comprueba las credenciales en Ajustes y vuelve a conectar.",
+  "retry": "El orquestador no pudo completar la petición. Vuelve a intentarlo.",
+  "invalid": "Revisa los datos y vuelve a intentarlo.",
   "no_token": "no hay token en {path}: ¿está arrancado el orquestador (bond-orchestrator start)?",
   "down": "{api} no responde",
   "bad_token": "el token de {path} no es el de este orquestador (¿arrancado con otro --data-dir?)",

@@ -1,3 +1,4 @@
+import { relationships, needsReply } from "./graph.js";
 // bond-board: the board's data model. Pure JavaScript with no herdr or gpui imports, so
 // Node tests can import it (tests/ui). The view (main.js) only draws what this returns.
 
@@ -200,6 +201,27 @@ export function cardColumn(status, run, hcInfo) {
 }
 
 /**
+ * Los pasos de «Volver al trabajo»: volver al panel de Agentes del lateral y restaurar la
+ * disposición previa capturada al entrar — tamaños (consola oculta/visible, tablero) y el
+ * espacio y el panel previos (space.select + pane.focus). Ningún paso cierra terminales,
+ * pestañas ni espacios: solo select/focus/show/hide/resize. Basura o null → sin pasos.
+ */
+export function restoreSteps(ret) {
+  if (!ret || typeof ret !== "object") return [];
+  const steps = [{ cmd: "layout.select", args: { stack: "agents-body", child: "agents-panel" } }];
+  for (const [id, visible] of [["agents", ret.agentsShown], ["console", ret.consoleShown], ["main", ret.mainShown]]) {
+    if (typeof visible === "boolean") steps.push({ cmd: visible ? "layout.show" : "layout.hide", args: { id } });
+  }
+  const board = ret.board && typeof ret.board === "object" ? ret.board : null;
+  if (board && typeof board.px === "number") steps.push({ cmd: "layout.resize", args: { id: "board", px: board.px } });
+  else if (board && typeof board.weight === "number") steps.push({ cmd: "layout.resize", args: { id: "board", weight: board.weight } });
+  if (typeof ret.space === "string" && ret.space) steps.push({ cmd: "space.select", args: { id: ret.space } });
+  if (typeof ret.tab === "string" && ret.tab) steps.push({ cmd: "tab.select", args: { id: ret.tab } });
+  if (typeof ret.pane === "string" && ret.pane) steps.push({ cmd: "pane.focus", args: { pane: ret.pane } });
+  return steps;
+}
+
+/**
  * Qué hace el tablero con una petición «ir al ticket» del Supervisor (señal shared
  * bond.supervisor.goto). Decisión pura, testeable:
  * - «unknown»: el tablero todavía no ha cargado (red caída o primer arranque): NO se dice
@@ -221,7 +243,10 @@ export function gotoResolution(loaded, ticketIds, ticketId) {
  */
 export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
   const latest = latestRuns(runs);
+  const links = relationships(tickets ?? []);
   return (tickets ?? []).map((t) => {
+    const link = links.get(t.id);
+    const pending = link.waitingFor.length > 0;
     const run = latest.get(t.id) ?? null;
     const active = Boolean(run && ACTIVE_STATES.includes(run.state));
     const status = active ? run.state : t.status;
@@ -230,6 +255,10 @@ export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
     const terminal = active && run.hc_terminal ? run.hc_terminal : null;
     const hcInfo = terminal ? agentStatus[terminal] ?? null : null;
     const hub = hubInfo(t, run);
+    const agent = run?.agent_override || t.agent || "pi";
+    const reply = needsReply(run);
+    const owner = reply && /^Esperando respuesta:/i.test(run.failure_reason)
+      ? run.failure_reason.slice(run.failure_reason.indexOf(":") + 1).trim() || agent : agent;
     const analysis = analysisInfo(run);
     const destinations = hubPushDestinations(t, run);
     const hubBlocked = Boolean(run && run.state === "blocked" && run.failure_reason === "hub_incomplete");
@@ -249,6 +278,9 @@ export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
     const canShell = isLive && Boolean(run?.hc_machine || containerName);
     return {
       id: t.id,
+      ...link,
+      needsReply: reply,
+      owner,
       title: t.title,
       hostPath: t.host_path ?? null,
       repo: hub ? `${hub.label} · ${hub.repos.length} repos` : shortRepo(t.repo_url),
@@ -257,14 +289,14 @@ export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
       destinations,
       deliveries: repoDeliveries(run),
       branch: t.host_path ? null : t.target_branch || `feat/${t.id}`,
-      agent: t.agent || "pi",
+      agent,
       status,
       // P6 filters: every repo the ticket touches as `org/name` (its repo, its list, its
       // hub), and every agent it runs (the ticket's and each repo's).
       repoKeys: repoKeysOf(t),
-      agents: [...new Set([t?.agent || "pi", ...(t?.repos ?? []).map((r) => r?.agent).filter(Boolean)])],
+      agents: [...new Set([agent, owner, t?.agent || "pi", ...(t?.repos ?? []).map((r) => r?.agent).filter(Boolean)])],
       // P7: the 5 board columns (ready, running, waiting, finished, error)
-      column: cardColumn(status, run, hcInfo),
+      column: pending && status === "ready" ? "waiting" : cardColumn(status, run, hcInfo),
       story: t.story ?? null,
       issueUrl: t.issue_url ?? null,
       repoUrl: t.repo_url ?? null,
@@ -277,7 +309,7 @@ export function buildCards(tickets, runs, agentStatus = {}, now = Date.now()) {
       timeoutMinutes: Number(t.timeout_minutes || 0),
       terminal,
       agentState: agentStateLabel(run, hcInfo),
-      canLaunch: !run || run.state === "ready" || run.state === "failed",
+      canLaunch: !pending && (!run || run.state === "ready" || run.state === "failed"),
       canCancel: Boolean(run && ["queued", "analyzing", "running", "verifying", "waiting", "blocked"].includes(run.state)),
       canDelete: true,
       canOpen: Boolean(terminal) && run.state !== "queued",
@@ -362,7 +394,8 @@ export function agentStateLabel(run, hcInfo) {
 export function groupByColumn(cards) {
   return COLUMNS.map((c) => ({
     ...c,
-    cards: (cards ?? []).filter((card) => card.column === c.id || (!card.column && c.states.includes(card.status))),
+    cards: (cards ?? []).filter((card) => card.column === c.id || (!card.column && c.states.includes(card.status)))
+      .sort((a, b) => Number(Boolean(b.needsReply)) - Number(Boolean(a.needsReply))),
   }));
 }
 
@@ -506,7 +539,7 @@ export function filterCards(cards, filter) {
     if (repo && !(c.repoKeys ?? []).includes(repo)) return false;
     if (agent && !(c.agents ?? [c.agent]).includes(agent)) return false;
     if (text) {
-      const hay = [c.title, c.repo, c.branch, c.agent, ...(c.hub?.repos ?? [])].join(" ").toLowerCase();
+      const hay = [c.title, c.id, c.repo, c.branch, c.agent, c.owner, ...(c.hub?.repos ?? [])].join(" ").toLowerCase();
       if (!hay.includes(text)) return false;
     }
     return true;
@@ -553,15 +586,51 @@ export function validateNewTicket(form) {
   if (!title) errors.title = tr("create.error.title_empty");
   else if (title.length > 200) errors.title = tr("create.error.title_long");
 
+  const agent = String(f.agent || "pi");
+  if (!AGENTS.includes(agent)) errors.agent = tr("create.error.agent", { agent });
+
+  const body = { title, agent };
+  // «Supervisable» (plan 2026-12-18-port-supervisor P2): on unless unticked (the form's check
+  // goes marked by default); always sent explicitly, como docker (contrato: Ticket.supervisable
+  // default true). La acción autónoma del supervisor (vigilia) solo toca mecánicamente los
+  // supervisables; los demás, los informa/señala.
+  body.supervisable = f.supervisable !== false;
+
+  // Empty or 0: no timeout (the default, decision 2026-11-24); otherwise whole minutes.
+  const timeoutText = String(f.timeout ?? "").trim();
+  const timeout = timeoutText === "" ? 0 : Number(timeoutText);
+  if (!Number.isInteger(timeout) || timeout < 0 || timeout > 1440) errors.timeout = tr("create.error.timeout");
+  else body.timeout_minutes = timeout;
+
+  // Loop is opt-in. The same limits apply to local workspaces and hubs.
+  if (f.loop) {
+    const hub = f.mode === "hub" || f.mode === "list" || Boolean(f.is_hub || f.hub_url);
+    if (f.kind !== "folder" && f.host !== true && !hub) errors.loop = tr("create.error.loop_hub");
+    else if (f.loop_unlimited) body.loop = { enabled: true, max_iterations: null };
+    else {
+      const n = Number(String(f.loop_max ?? "").trim());
+      if (!Number.isInteger(n) || n < 1 || n > 1000) errors.loop = tr("create.error.loop_iterations");
+      else body.loop = { enabled: true, max_iterations: n };
+    }
+  }
+
+  // A folder uses the existing checkout. Only shared fields and host_path can travel.
+  if (f.kind === "folder") {
+    const path = String(f.host_path ?? "").trim();
+    const absolute = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) || /^\\\\[^\\]+\\[^\\]+/.test(path);
+    if (!path) errors.hostPath = tr("dockerless.path_empty");
+    else if (!absolute || path.includes("\0")) errors.hostPath = tr("dockerless.path_absolute");
+    body.host_path = path;
+    body.story = String(f.story ?? "");
+    return { ok: Object.keys(errors).length === 0, errors, body };
+  }
+
   const sourcePrUrl = String(f.source_pr_url ?? "").trim();
   const fromPr = f.kind === "pr" || Boolean(sourcePrUrl);
 
   // El botón «Lista de repos» ya no se ofrece en el dialog (TICKET_MODES), pero el modo
   // sigue siendo válido: la funcionalidad de equipo por lista de repos se conserva.
   const mode = ["repo", "list", "hub"].includes(f.mode) ? f.mode : "repo";
-  const agent = String(f.agent || "pi");
-  if (!AGENTS.includes(agent)) errors.agent = tr("create.error.agent", { agent });
-
   const base = String(f.base ?? "").trim();
   if (!fromPr && base && !BRANCH.test(base)) errors.base = tr("create.error.branch");
 
@@ -569,7 +638,6 @@ export function validateNewTicket(form) {
   // default are its container's providers), so no model is sent.
   const model = agent === "pi" && f.model && f.host !== true ? String(f.model).trim() : null;
 
-  const body = { title, agent };
   body.bondify = f.bondify !== undefined ? Boolean(f.bondify) : true;
   // «Sin contenedor (en este equipo)»: the run happens on the host, with the person's own
   // HOME and logins. What only exists inside a container does not apply and is not sent.
@@ -577,11 +645,6 @@ export function validateNewTicket(form) {
   if (onHost) body.host = true;
   // «Docker en el run»: on unless unticked (decision 2026-11-25); always sent explicitly.
   body.docker = !onHost && f.docker !== false;
-  // «Supervisable» (plan 2026-12-18-port-supervisor P2): on unless unticked (the form's check
-  // goes marked by default); always sent explicitly, como docker (contrato: Ticket.supervisable
-  // default true). La acción autónoma del supervisor (vigilia) solo toca mecánicamente los
-  // supervisables; los demás, los informa/señala.
-  body.supervisable = f.supervisable !== false;
   // «Navegador del host»: only when ticked (the agents drive a Chrome of this machine).
   if (!onHost && f.host_browser === true) body.host_browser = true;
   // «Comprimir contexto (headroom)»: only when ticked (pi's own providers through headroom).
@@ -660,12 +723,6 @@ export function validateNewTicket(form) {
     }
   }
 
-  // Empty or 0: no timeout (the default, decision 2026-11-24); otherwise whole minutes.
-  const timeoutText = String(f.timeout ?? "").trim();
-  const timeout = timeoutText === "" ? 0 : Number(timeoutText);
-  if (!Number.isInteger(timeout) || timeout < 0 || timeout > 1440) errors.timeout = tr("create.error.timeout");
-  else body.timeout_minutes = timeout;
-
   const description = String(f.description ?? "").trim();
   if (description) body.description = description;
   const prompt = String(f.prompt ?? "").trim();
@@ -689,21 +746,6 @@ export function validateNewTicket(form) {
       errors.issue = tr("create.error.issue");
     } else {
       body.issue_url = issueUrl;
-    }
-  }
-
-  // LOOP P1 (issue #2): «Modo loop», hub tickets only (v1, D7). Iterations 1-1000, or
-  // «sin límite» (null). Not sent at all when off: the API keeps it disabled.
-  if (f.loop) {
-    const isHub = mode === "hub" || mode === "list" || Boolean(f.is_hub) || Boolean(f.hub_url);
-    if (!isHub) {
-      errors.loop = tr("create.error.loop_hub");
-    } else if (f.loop_unlimited) {
-      body.loop = { enabled: true, max_iterations: null };
-    } else {
-      const n = Number(String(f.loop_max ?? "").trim());
-      if (!Number.isInteger(n) || n < 1 || n > 1000) errors.loop = tr("create.error.loop_iterations");
-      else body.loop = { enabled: true, max_iterations: n };
     }
   }
 

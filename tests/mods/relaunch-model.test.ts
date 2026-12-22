@@ -3,6 +3,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert';
 import path from 'node:path';
 import fs from 'node:fs';
+import { loadView } from './mod-handlers.ts';
 
 // The mod is plain JS without types: imported by path, as the other mod-model tests do.
 const model: any = await import(path.join(import.meta.dirname, '..', '..', 'defaults', 'mods', 'bond-agents', 'model.js'));
@@ -107,6 +108,25 @@ describe('the run’s loop strip (LOOP P3)', () => {
     assert.strictEqual(m.loopStripOf(run({ loop_state: 'running', loop_iteration: 3, loop_config: { max_iterations: 4 } }), t(10), en).label, 'Loop · iteration 3 of 4');
   });
 
+  it('keeps phase limits and team overrides separate from free mode and offers acceptance only after integration', async () => {
+    const m: any = await import(path.join(import.meta.dirname, '..', '..', 'defaults', 'mods', 'bond-agents', 'model.js'));
+    const team = { max_reviews: '2', reviewer: { agent: 'codex', model: null } };
+    const opts = { mode: 'supervised', team, maxText: '0', verify: ' npm test ', auto_integrate: true, publish: false };
+    const { body } = m.loopStartBody(opts);
+    assert.deepEqual(body.team, { ...team, max_reviews: 2 });
+    assert.equal(body.verify, 'npm test');
+    assert.equal(body.publish, false);
+    assert.ok(!('max_iterations' in body));
+    assert.equal(m.loopStartBody({ ...opts, team: { max_reviews: 11 } }).field, 'reviews');
+    assert.equal(m.loopStartBody({ mode: 'free', maxText: '7' }).body.mode, 'free');
+    const supervised = { phases: [{ status: 'integrated' }], current: 0, acceptance: 'pending' };
+    const run = { state: 'waiting', loop_state: 'finished', loop_config: { supervised } };
+    const ticket = { loop: { enabled: true } };
+    assert.deepEqual(m.loopStripOf(run, ticket, en).actions, ['accept']);
+    supervised.acceptance = 'accepted';
+    assert.deepEqual(m.loopStripOf(run, ticket, en).actions, ['start']);
+  });
+
   it('«Iniciar loop» and «Mensaje a gru» dialogs: what they send, or why not', async () => {
     const m: any = await import(path.join(import.meta.dirname, '..', '..', 'defaults', 'mods', 'bond-agents', 'model.js'));
     const plan = 'docs/plans/2026-11-25-caso.md';
@@ -188,4 +208,43 @@ describe('agent budget cooldown notice', () => {
     assert.strictEqual(boardModel.cooldownNotice('claude', { until: '2026-12-01T07:00:00.000Z' }, now), null);
     assert.strictEqual(agentsModel.cooldownNotice('claude', null, now), null);
   });
+});
+
+it('recounts loop edits and validates the same trimmed text sent to the API', async () => {
+  let onChange!: (e: unknown, cx: unknown) => void;
+  let focused = false;
+  let notifications = 0;
+  let value = '';
+  const requests: unknown[] = [];
+  const tasks: Promise<void>[] = [];
+  const scrolls: number[] = [];
+  const cx = { notify() { notifications++; }, spawn(fn: () => Promise<void>) { tasks.push(fn()); } };
+  const agents = loadView('bond-agents', {
+    ...model, tr: en, props: () => ({}), notify() {}, setShared() {}, closeOverlay() {},
+    TextareaState: { new: () => ({
+      set_auto_grow() {}, value: () => value, focus() { focused = true; },
+      on(event: string, handler: typeof onChange) { assert.equal(event, 'change'); onChange = handler; },
+    }) },
+    InputState: { new: () => ({ on() {} }) },
+    ScrollHandle: { new: () => ({ scroll_to_item(index: number) { scrolls.push(index); } }) },
+    api: async (_route: string, options: { body: unknown }) => { requests.push(options.body); },
+  });
+  agents.initLoopDialog({ view: 'loop-message', runId: 'r' }, cx);
+  for (const n of [0, 1999, 2000, 2001]) {
+    const text = 'x'.repeat(n);
+    value = `  ${text}  `;
+    onChange({}, cx);
+    assert.equal(agents.ld.error, null);
+    assert.equal(model.loopText(value).length, n);
+    const start = model.loopStartBody({ instructions: value, unlimited: true });
+    if (n <= 2000) assert.equal(start.body.instructions, text);
+    else assert.equal(start.field, 'text');
+    agents.submitLoopDialog(cx);
+    await Promise.all(tasks);
+    agents.ld.busy = false;
+  }
+  assert.ok(notifications >= 4);
+  assert.equal(focused, true);
+  assert.deepEqual(scrolls, [1, 1]);
+  assert.deepEqual(requests, [{ text: 'x'.repeat(1999) }, { text: 'x'.repeat(2000) }]);
 });

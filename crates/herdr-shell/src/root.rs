@@ -1210,17 +1210,15 @@ fn cycle_focus(forward: bool, window: &mut Window, cx: &mut App) {
         return;
     };
 
-    let before = window.focused(cx);
     step(window, cx);
-
-    // A generous bound on the focusable elements in one window; reaching it
-    // means the trap has none, not that the window is unusually deep.
-    const MAX_STEPS: usize = 100;
-    let mut steps = 0;
-    while !trap.contains_focused(window, cx) && steps < MAX_STEPS {
+    // A large board can have more than a hundred stops behind a dialog.
+    // The first step is a reliable sentinel even if the trap itself held
+    // focus initially and isn't part of the window's Tab order.
+    let first = window.focused(cx);
+    while !trap.contains_focused(window, cx) {
         step(window, cx);
-        steps += 1;
-        if window.focused(cx) == before {
+        if window.focused(cx) == first {
+            trap.focus(window, cx);
             break;
         }
     }

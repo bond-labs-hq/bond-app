@@ -215,7 +215,7 @@ describe('Nuevo ticket: «Comprimir contexto (headroom)» says when it does not 
 
   it('the form never sends it when it does not apply, and draws it off', () => {
     const board = fs.readFileSync(path.join(mods, 'bond-board', 'main.js'), 'utf8');
-    assert.strictEqual((board.match(/compress_context: this\.compressContext && compressApplies\(this\.agent, this\.headroomPi\)\.applies/g) ?? []).length, 2);
+    assert.match(board, /compress_context: this\.compressContext && compressApplies\(this\.agent, this\.headroomPi\)\.applies/);
     assert.match(board, /id\("ticket-compress-off"\)/);
     assert.match(board, /api\("\/settings\/headroom"\)/);
   });

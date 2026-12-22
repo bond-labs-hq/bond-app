@@ -16,7 +16,7 @@ import { div } from "gpui-kit";
 import { v_flex, h_flex, InputState, Input } from "gpui-base";
 import { theme, props, closeOverlay, shared, setShared, t as tr } from "herdr";
 import { api } from "./api.js";
-import { UI, markColor } from "./brand.js";
+import { UI, markColor, focusable } from "./brand.js";
 import { HUB_NAME_RE, catalogCreateBody, catalogPlan, hubCreateBody, hubJobSteps, hubJobView, hubNameFromRepo, hubPlan, isHubRepoUrl, ownerOptions, pickRepoBase } from "./model.js";
 
 const slug = (s) => String(s).replace(/[^A-Za-z0-9_.-]/g, "_");
@@ -288,18 +288,18 @@ export const hubNewMethods = {
       const el = Input.new(state).h(28).px(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12.5);
       return w ? div().w(w).child(el) : div().flex_1().min_w(0).child(el);
     };
-    const seg = (id, text, on, action) => h_flex().id(id).flex_1().h(26).items_center().justify_center().rounded(UI.radius)
+    const seg = (id, text, on, action) => focusable(h_flex().id(id), t).flex_1().h(26).items_center().justify_center().rounded(UI.radius)
       .text_size(UI.text.small).font_semibold().cursor_pointer()
       .bg(on ? t.selected : t.raised).text_color(on ? t.foreground : t.dim).border_1().border_color(on ? t.accent : t.raised)
       .hover((st) => st.text_color(t.foreground)).on_click((_e, cx) => { action(); cx.notify(); }).child(text);
-    const link = (id, text, action) => div().id(id).text_size(UI.text.small).text_color(t.accent).cursor_pointer()
+    const link = (id, text, action) => focusable(div().id(id), t).text_size(UI.text.small).text_color(t.accent).cursor_pointer()
       .hover((st) => st.opacity(0.8)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); cx.notify(); }).child(text);
     const block = (n, title, children) => v_flex().id(`hub-block-${n}`).gap(6)
       .child(h_flex().gap(8).items_center()
         .child(div().w(20).h(20).rounded(10).flex().items_center().justify_center().bg(t.raised).text_size(UI.text.tiny).font_semibold().text_color(t.muted).child(String(n)))
         .child(div().text_size(12.5).font_semibold().text_color(t.foreground).child(title)))
       .child(v_flex().gap(6).pl(28).children(children));
-    const repoRowLook = (id, r, right, action) => h_flex().id(id).h(28).px(8).gap(10).items_center().rounded(UI.radius).cursor_pointer().min_w(0)
+    const repoRowLook = (id, r, right, action) => focusable(h_flex().id(id), t).tooltip(r.url).flex_none().h(28).px(8).gap(10).items_center().rounded(UI.radius).cursor_pointer().min_w(0)
       .hover((st) => st.bg(t.hover)).on_click((_e, cx) => action(cx))
       .child(div().w(14).flex_none().text_size(12).text_color(r.favorite ? markColor(t, "star") : t.dim).child(r.favorite ? "★" : r.recent ? "↺" : "·"))
       .child(this.hostBadge(r.host ?? hostOfUrl(r.url)))
@@ -312,7 +312,7 @@ export const hubNewMethods = {
     if (!pick) {
       const q = String(f.hubQuery.value() ?? "").trim();
       const ql = q.toLowerCase();
-      const found = (h.hubSuggest ?? []).filter((r) => !ql || `${r.label} ${r.url}`.toLowerCase().includes(ql)).slice(0, 6);
+      const found = (h.hubSuggest ?? []).filter((r) => !ql || `${r.label} ${r.url}`.toLowerCase().includes(ql));
       const canCreate = Boolean(h.targets?.github || h.targets?.azure);
       one.push(input(f.hubQuery));
       const createRow = HUB_NAME_RE.test(q)
@@ -326,7 +326,7 @@ export const hubNewMethods = {
           .child(div().w(14).flex_none().text_size(13).text_color(t.dim).child("+"))
           .child(div().flex_1().text_size(12.5).text_color(t.dim).child(q ? tr("bond-board.hub.create_new.bad_name") : tr("bond-board.hub.create_new.type_name")));
       if (canCreate) one.push(createRow);
-      one.push(v_flex().gap(1).children(found.map((r) => repoRowLook(`hub-ex-${slug(r.url)}`, r, "", (cx) => this.hubPickExisting(cx, r)))));
+      one.push(v_flex().id("hub-destinations").flex_none().gap(1).children(this.resultRows("hub-destinations", q, found, (r) => repoRowLook(`hub-ex-${slug(r.url)}`, r, "", (cx) => this.hubPickExisting(cx, r)))));
       if (!canCreate && h.targets) one.push(hint(tr("bond-board.hub.create_needs_credentials")));
     } else if (pick.kind === "create") {
       const o = pick.owner;
@@ -399,27 +399,26 @@ export const hubNewMethods = {
     const ql = q.toLowerCase();
     const picked = new Set(h.repos.map((r) => r.url.toLowerCase()));
     const suggestions = (h.suggest ?? []).filter((r) => !picked.has(r.url.toLowerCase()))
-      .filter((r) => !ql || `${r.label} ${r.url}`.toLowerCase().includes(ql)).slice(0, 5);
+      .filter((r) => !ql || `${r.label} ${r.url}`.toLowerCase().includes(ql));
     const pasted = isHubRepoUrl(q) && !picked.has(ql) && !suggestions.some((r) => r.url.toLowerCase() === ql);
     const rowIssues = (r) => [
       ...(r.branchError ? [tr("bond-board.hub.repo.branch_error", { error: r.branchError })] : []),
       ...(r.noDevelop && r.base !== "develop" ? [tr("bond-board.hub.repo.no_develop")] : []),
       ...(r.otherHubs ?? []).filter((o) => r.branches !== null && o.base !== r.base).map((o) => tr("bond-board.hub.repo.other_hub", { hub: o.hub, base: o.base })),
     ];
-    const baseCombo = (r) => h_flex().id(`hub-base-${slug(r.url)}`).flex_none().h(24).px(8).gap(6).items_center().rounded(UI.radius)
+    const baseCombo = (r) => focusable(h_flex().id(`hub-base-${slug(r.url)}`), t).max_w(200).tooltip(r.base || "…").h(24).px(8).gap(6).items_center().rounded(UI.radius)
       .border_1().border_color(r.open ? t.accent : t.input).bg(t.background).cursor_pointer().hover((st) => st.bg(t.hover))
       .text_size(UI.text.small).font_family("JetBrains Mono")
       .on_click((_e, cx) => { r.open = !r.open; cx.notify(); })
       .child(div().text_color(t.dim).child("base"))
-      .child(div().text_color(t.foreground).child(r.branches === null ? "…" : r.base))
+      .child(div().min_w(0).truncate().text_color(t.foreground).child(r.branches === null ? "…" : r.base))
       .child(div().text_color(t.dim).child(r.open ? "▴" : "▾"));
-    const branchList = (r) => h_flex().flex_wrap().gap(4)
-      .children((r.branches ?? []).slice(0, 40).map((b) => h_flex().id(`hub-br-${slug(r.url)}-${slug(b)}`).h(22).px(8).items_center().rounded(UI.radius)
+    const branchList = (r) => v_flex().id(`hub-branches-${slug(r.url)}`).flex_none().gap(3)
+      .children(this.resultRows(`hub-branches-${slug(r.url)}`, r.url, r.branches ?? [], (b) => focusable(h_flex().id(`hub-br-${slug(r.url)}-${slug(b)}`), t).tooltip(b).flex_none().h(24).px(8).items_center().rounded(UI.radius)
         .border_1().border_color(b === r.base ? t.accent : t.input).bg(b === r.base ? t.selected : t.surface)
         .text_size(UI.text.tiny).font_family("JetBrains Mono").text_color(b === r.base ? t.foreground : t.muted).cursor_pointer().hover((st) => st.bg(t.hover))
         .on_click((_e, cx) => { r.base = b; r.baseTouched = true; r.open = false; cx.notify(); })
-        .child(b === r.defaultBranch ? tr("bond-board.hub.repo.default_branch", { branch: b }) : b)))
-      .when((r.branches ?? []).length > 40, (el) => el.child(hint(tr("bond-board.hub.repo.more_branches", { count: r.branches.length - 40 }))));
+        .child(div().flex_1().min_w(0).truncate().child(b === r.defaultBranch ? tr("bond-board.hub.repo.default_branch", { branch: b }) : b))));
     const repoRow = (r) => {
       const issues = rowIssues(r);
       return v_flex().id(`hub-repo-${slug(r.url)}`).gap(4).p(8).rounded(UI.radius).border_1().border_color(t.border).bg(t.surface)
@@ -436,9 +435,9 @@ export const hubNewMethods = {
     };
     const three = [
       input(f.query),
-      v_flex().gap(1)
+      v_flex().id("hub-suggestions").flex_none().gap(1)
         .when(pasted, (c) => c.child(repoRowLook("hub-sug-pasted", { url: q, label: q }, "", (cx) => { this.hubAddRepo(cx, { url: q, label: q }); cx.notify(); })))
-        .children(suggestions.map((r) => repoRowLook(`hub-sug-${slug(r.url)}`, r, r.base ?? "", (cx) => { this.hubAddRepo(cx, r); cx.notify(); }))),
+        .children(this.resultRows("hub-suggestions", q, suggestions, (r) => repoRowLook(`hub-sug-${slug(r.url)}`, r, r.base ?? "", (cx) => { this.hubAddRepo(cx, r); cx.notify(); }))),
       ...h.repos.map(repoRow),
       hint(tr("bond-board.hub.repos.note")),
     ];
@@ -472,7 +471,7 @@ export const hubNewMethods = {
     const createButton = h_flex().id("hub-create").h(UI.button).px(12).items_center().rounded(UI.radius).border_1()
       .border_color(t.solid).bg(t.solid).text_color(t.solid_foreground).text_size(UI.text.small).font_family("JetBrains Mono").font_medium()
       .when(blocked, (el) => el.opacity(0.45))
-      .when(!blocked, (el) => el.cursor_pointer().hover((st) => st.opacity(0.85)).on_click((_e, cx) => this.hubSubmit(cx)))
+      .when(!blocked, (el) => focusable(el, t).cursor_pointer().hover((st) => st.opacity(0.85)).on_click((_e, cx) => this.hubSubmit(cx)))
       .child(job?.failed ? tr("bond-board.api_down.retry") : catalog ? tr("bond-board.hub.create_catalog") : tr("bond-board.hub.create_hub"));
     const buttons = job?.done
       ? [this.button("hub-close", tr("bond-board.dialog.close"), "primary", close)]
@@ -498,7 +497,7 @@ export const hubNewMethods = {
           : tr("bond-board.hub.intro.hub")))
       .child(div().id("hub-new-scroll").flex_1().min_h(0).overflow_y_scrollbar().child(locked ? form.opacity(0.6) : form))
       .when(Boolean(progress), (el) => el.child(progress))
-      .when(Boolean(h.error), (el) => el.child(div().text_size(UI.text.small).text_color(t.blocked).child(h.error)))
-      .child(h_flex().w_full().gap(8).justify_end().children(buttons));
+      .when(Boolean(h.error), (el) => el.child(div().id("hub-error").truncate().tooltip(h.error).text_size(UI.text.small).text_color(t.blocked).child(h.error)))
+      .child(h_flex().w_full().flex_none().flex_wrap().gap(8).justify_end().children(buttons));
   },
 };

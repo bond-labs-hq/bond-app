@@ -1,4 +1,6 @@
 {
+  "columns": "Columns",
+  "columns.tip": "Filter the board by status",
   "count.ready_one": "{count} ready",
   "count.ready_other": "{count} ready",
   "count.running_one": "{count} running",

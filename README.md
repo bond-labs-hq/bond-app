@@ -20,6 +20,22 @@ curl -fsSL https://raw.githubusercontent.com/bond-labs-hq/bond-app/main/distribu
 On Windows, in PowerShell: `irm https://raw.githubusercontent.com/bond-labs-hq/bond-app/main/distribution/install.ps1 | iex`.
 Builds for Linux (x86_64, ARM64), macOS (Apple Silicon) and Windows (x64) are in the [releases](https://github.com/bond-labs-hq/bond-app/releases). They aren't signed yet: macOS asks once before opening Bond, and Windows SmartScreen may warn.
 
+## Supervised loops
+
+Set the local coordinator, developer, reviewer and review limit in **Settings → Loop**.
+Each role inherits the ticket agent by default. Choose an agent to enter an optional
+model ID. These preferences stay on the local orchestrator.
+
+Enable **Loop mode** on a hub or Dockerless ticket, then choose **Start loop** in
+Agents. The supervised default runs the story as one phase or reads a plan from
+`docs/plans/` or `project-docs/plans/`. Adjust the developer and reviewer for
+that run, or choose **Free** for the iteration-based loop. Supervised runs require
+a Git repository with a commit and a separate ticket branch.
+
+Review progress and evidence in Agents or the ticket map. Automatic integration
+targets the ticket branch. Publishing is off by default. Accepting the technical
+result is separate from accepting delivery of a ticket.
+
 ## Build from source
 
 Use Rust 1.95.0 and Zig 0.16.0, the versions used in [CI](.github/workflows/ci.yml). Linux needs the development packages listed in that workflow.

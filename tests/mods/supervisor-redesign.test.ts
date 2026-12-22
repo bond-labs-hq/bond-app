@@ -21,6 +21,7 @@ import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { enT } from './i18n-en.ts';
+import { loadView } from './mod-handlers.ts';
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const modsDir = path.join(repoRoot, 'defaults', 'mods');
@@ -84,31 +85,35 @@ describe('bond-supervisor model: abrir la sesión desde la consola central (open
     assert.strictEqual(m.openReferenceTicket(null, null), null);
   });
 
-  it('restoreSteps: «← Volver» restaura tamaños, espacio y panel — sin cerrar nada', () => {
-    assert.deepStrictEqual(m.restoreSteps(null), [], 'sin captura: no se toca nada');
-    assert.deepStrictEqual(m.restoreSteps('basura'), []);
+  it('restoreSteps: «← Volver» restaura tamaños, espacio y panel — sin cerrar nada', async () => {
+    const { restoreSteps } = await import(path.join(modsDir, 'bond-board', 'model.js'));
+    assert.deepStrictEqual(restoreSteps(null), [], 'sin captura: no se toca nada');
+    assert.deepStrictEqual(restoreSteps('basura'), []);
     // Desde kanban (consola oculta, tablero con peso): volver a ocultar y devolver el peso.
-    assert.deepStrictEqual(m.restoreSteps({ consoleShown: false, board: { weight: 3 } }), [
+    assert.deepStrictEqual(restoreSteps({ consoleShown: false, board: { weight: 3 } }), [
       { cmd: 'layout.select', args: { stack: 'agents-body', child: 'agents-panel' } },
       { cmd: 'layout.hide', args: { id: 'console' } },
       { cmd: 'layout.resize', args: { id: 'board', weight: 3 } },
     ]);
     // Desde un ticket (consola visible, tablero en 38 px): el tablero crece y se vuelven al
     // espacio y al panel previos.
-    assert.deepStrictEqual(m.restoreSteps({ consoleShown: true, board: { px: 38 }, space: 'sp-1', pane: 'p-9' }), [
+    assert.deepStrictEqual(restoreSteps({ consoleShown: true, board: { px: 38 }, space: 'sp-1', pane: 'p-9' }), [
       { cmd: 'layout.select', args: { stack: 'agents-body', child: 'agents-panel' } },
+      { cmd: 'layout.show', args: { id: 'console' } },
       { cmd: 'layout.resize', args: { id: 'board', px: 38 } },
       { cmd: 'space.select', args: { id: 'sp-1' } },
       { cmd: 'pane.focus', args: { pane: 'p-9' } },
     ]);
-    for (const step of m.restoreSteps({ consoleShown: false, board: { px: 38 }, space: 'sp-1', pane: 'p-9' })) {
+    for (const step of restoreSteps({ consoleShown: false, board: { px: 38 }, space: 'sp-1', pane: 'p-9' })) {
       assert.ok(!/kill|close/.test(step.cmd), `${step.cmd} no cierra nada`);
     }
-    assert.deepStrictEqual(m.restoreSteps({ consoleShown: true, board: null }), [
+    assert.deepStrictEqual(restoreSteps({ consoleShown: true, board: null }), [
       { cmd: 'layout.select', args: { stack: 'agents-body', child: 'agents-panel' } },
+      { cmd: 'layout.show', args: { id: 'console' } },
     ]);
-    assert.deepStrictEqual(m.restoreSteps({ consoleShown: true, board: null, space: 7, pane: {} }), [
+    assert.deepStrictEqual(restoreSteps({ consoleShown: true, board: null, space: 7, pane: {} }), [
       { cmd: 'layout.select', args: { stack: 'agents-body', child: 'agents-panel' } },
+      { cmd: 'layout.show', args: { id: 'console' } },
     ], 'espacio/panel con basura: se ignoran');
   });
 });
@@ -334,10 +339,12 @@ describe('el cableado del rediseño en los mods (fuentes)', () => {
   });
 
   it('«← Volver» restaura la disposición capturada, la consume y dice cuando el destino desapareció', () => {
-    assert.match(supSrc, /restoreSteps\(ret\)/);
-    assert.match(supSrc, /setShared\(RETURN_KEY, null\)/, 'la captura se consume al volver');
-    assert.match(supSrc, /tr\("bond-supervisor\.toast\.back_space_gone"\)/, 'espacio desaparecido: se ofrece la vuelta al tablero');
-    assert.match(supSrc, /tr\("bond-supervisor\.toast\.back_ticket_gone"\)/, 'ticket desaparecido: se dice, sin cambiarse a otro');
+    assert.match(boardSrc, /restoreSteps\(ret\)/);
+    assert.match(boardSrc, /setShared\(RETURN_KEY, null\)/, 'la captura se consume al volver');
+    assert.match(boardSrc, /tr\("bond-supervisor\.toast\.back_space_gone"\)/, 'espacio desaparecido: se ofrece la vuelta al tablero');
+    assert.match(boardSrc, /tr\("bond-supervisor\.toast\.back_ticket_gone"\)/, 'ticket desaparecido: se dice, sin cambiarse a otro');
+    assert.match(supSrc, /setShared\("bond\.supervisor\.back", origin\.at\)/);
+    assert.match(barSrc, /setShared\("bond\.supervisor\.back", origin\.at\)/);
     assert.match(barSrc, /setShared\("bond\.supervisor\.return", captureReturnState\(/, 'la barra captura al pulsar');
   });
 
@@ -422,7 +429,7 @@ describe('el cableado del rediseño en los mods (fuentes)', () => {
     }
     const esSup = read('bond-supervisor', 'es');
     for (const k of [
-      'sidebar.back', 'summary.pending_unknown', 'actions.goto', 'actions.goto.tooltip', 'kind.delegate',
+      'sidebar.back_board', 'sidebar.back_ticket', 'summary.pending_unknown', 'actions.goto', 'actions.goto.tooltip', 'kind.delegate',
       'note.runs_waits', 'outcome.executed', 'attention.human.label', 'attention.unknown.next',
       'toast.session_console', 'toast.not_running', 'actions.checking', 'actions.empty_loaded',
     ]) assert.ok(esSup[k], `es: bond-supervisor.${k}`);
@@ -495,6 +502,8 @@ describe('el lateral del supervisor (herdr-app check)', { skip: !hasHerdrApp() &
     assert.ok(spec.includes('sup-history-outcome-a3') && spec.includes('Result: state: waiting'), 'la fila del histórico lleva su resultado');
     // «← Volver» y ocultar acompañan al lateral.
     assert.ok(spec.includes('sup-back') && spec.includes('sup-close'));
+    assert.ok(spec.includes('Back to board'));
+    assert.ok(spec.indexOf('sup-body') > spec.indexOf('sup-back'), 'return is outside the scrolling content');
   });
 
   it('el lateral con la red caída: «?» honesto, nunca ceros que mienten', () => {
@@ -548,5 +557,132 @@ describe('el lateral del supervisor (herdr-app check)', { skip: !hasHerdrApp() &
     ]), true);
     assert.match(disabled, /check passed/);
     assert.ok(disabled.includes('sup-disabled-hint'), 'desactivado: se dice y se guía a Ajustes (que solo se abre a petición)');
+  });
+});
+describe('return from the supervisor', () => {
+  async function visit(paneList: Array<{terminal: string}> = []) {
+    const model = await import(path.join(modsDir, 'bond-board', 'model.js'));
+    const origin = { at: 41, ticket: 't', run: 'r', consoleShown: true, mainShown: false,
+      agentsShown: false, board: { px: 84 }, space: 's', tab: 'a', pane: 'p' };
+    const state = new Map<string, any>([['bond.supervisor.return', origin], ['bond.supervisor.open', 41]]);
+    const steps: any[] = [];
+    const notices: any[] = [];
+    const host = {
+      shared: (key: string) => structuredClone(state.get(key)),
+      setShared: (key: string, value: unknown) => state.set(key, structuredClone(value)),
+      panes: () => paneList, spaces: () => [{ id: 's' }], run: (cmd: string, args: any) => steps.push([cmd, args]),
+      notify: (n: unknown) => notices.push(n), tr: enT,
+    };
+    const board = loadView('bond-board', { ...model, ...host });
+    board.loaded = true;
+    board.tickets = [{ id: 't' }, { id: 'next' }];
+    board.runs = [{ id: 'r', ticket_id: 't' }, { id: 'new', ticket_id: 'next', state: 'running', hc_terminal: 'm/t1', hc_machine: 'm' }];
+    const cards = model.buildCards(board.tickets, board.runs);
+    return { board, state, steps, notices, cards, host };
+  }
+
+  it('consumes only the current return, restoring hidden panels, tab and pane once', async () => {
+    const { board, state, steps, cards } = await visit();
+    state.set('bond.supervisor.back', 40);
+    board.supervisorNavigation(cards);
+    assert.strictEqual(steps.length, 0);
+    state.set('bond.supervisor.back', 41);
+    board.supervisorNavigation(cards);
+    board.supervisorNavigation(cards);
+    assert.deepStrictEqual(steps, [
+      ['layout.select', { stack: 'agents-body', child: 'agents-panel' }],
+      ['layout.hide', { id: 'agents' }], ['layout.show', { id: 'console' }], ['layout.hide', { id: 'main' }],
+      ['layout.resize', { id: 'board', px: 84 }], ['space.select', { id: 's' }],
+      ['tab.select', { id: 'a' }], ['pane.focus', { pane: 'p' }],
+    ]);
+    assert.deepStrictEqual([board.boardMode, board.selectedCardId, state.get('bond.selected_run')], ['session', 't', 'r']);
+    assert.strictEqual(state.get('bond.supervisor.return'), null);
+    assert.strictEqual(state.get('bond.supervisor.open'), null);
+  });
+
+  for (const lost of ['ticket', 'space']) it(`returns to kanban if the ${lost} disappeared`, async () => {
+    const { board, state, steps, notices, cards } = await visit();
+    state.set('bond.supervisor.back', 41);
+    if (lost === 'space') state.get('bond.supervisor.return').space = 'gone';
+    board.supervisorNavigation(lost === 'ticket' ? [] : cards);
+    assert.strictEqual(notices.length, 1);
+    assert.deepStrictEqual([board.boardMode, board.selectedCardId, state.get('bond.selected_run')], ['kanban', null, null]);
+    assert.ok(steps.some(([cmd, args]) => cmd === 'layout.hide' && args.id === 'console'));
+    assert.ok(steps.every(([cmd]) => cmd.startsWith('layout.')));
+  });
+
+  it('Go to ticket changes the next origin only on successful navigation', async () => {
+    const { board, state, steps, cards, notices } = await visit();
+    state.set('bond.supervisor.goto', { at: 42, ticket: 'gone' });
+    board.supervisorNavigation(cards);
+    board.supervisorNavigation(cards);
+    assert.strictEqual(notices.length, 1);
+    assert.ok(state.get('bond.supervisor.return'));
+    state.set('bond.supervisor.goto', { at: 43, ticket: 'next' });
+    board.supervisorNavigation(cards);
+    const count = steps.length;
+    board.supervisorNavigation(cards);
+    assert.strictEqual(steps.length, count);
+    assert.strictEqual(state.get('bond.supervisor.return'), null);
+    assert.strictEqual(state.get('bond.selected_ticket'), 'next');
+    assert.strictEqual(state.get('bond.selected_run'), 'new');
+  });
+
+  for (const terminal of ['m/t1', 't1']) it(`Go to ticket focuses ${terminal} even when the supervisor shares its space`, async () => {
+    const { board, state, steps, cards } = await visit([{ terminal: 'supervisor' }, { terminal }]);
+    board.runs[1].hc_terminal = terminal;
+    if (terminal === 't1') delete board.runs[1].hc_machine;
+    state.set('bond.supervisor.goto', { at: 44, ticket: 'next' });
+    board.supervisorNavigation(cards);
+    board.supervisorNavigation(cards);
+    assert.deepStrictEqual(steps.filter(([cmd]) => !cmd.startsWith('layout.')), [
+      ['pane.focus', { terminal }],
+    ]);
+    assert.strictEqual(state.get('bond.selected_run'), 'new');
+    assert.strictEqual(state.get('bond.supervisor.return'), null);
+  });
+
+  it('Go to ticket restores only the requested hidden terminal and leaves placement to the agents panel', async () => {
+    const { board, state, steps, cards } = await visit();
+    state.set('bond.agents.hidden', ['m/t1', 'm/t2']);
+    state.set('bond.supervisor.goto', { at: 45, ticket: 'next' });
+    board.supervisorNavigation(cards);
+    assert.deepStrictEqual(state.get('bond.agents.hidden'), ['m/t2']);
+    assert.strictEqual(steps.filter(([cmd]) => cmd === 'space.new').length, 1);
+  });
+
+  it('stays on the supervisor without launching anything if a ticket has no terminal', async () => {
+    const { board, state, steps, notices, cards } = await visit();
+    board.runs[1].hc_terminal = null;
+    state.set('bond.supervisor.goto', { at: 46, ticket: 'next' });
+    board.supervisorNavigation(cards);
+    board.supervisorNavigation(cards);
+    assert.deepStrictEqual(steps, []);
+    assert.strictEqual(notices.length, 1);
+    assert.match(notices[0].body, /next.*terminal/);
+    assert.ok(state.get('bond.supervisor.return'));
+  });
+
+  it('a delayed session cannot steal focus after returning', async () => {
+    const { board, state, cards, steps, host } = await visit();
+    const model = await import(path.join(modsDir, 'bond-supervisor', 'model.js'));
+    let starts = 0;
+    let finish!: (v: unknown) => void;
+    const pending = new Promise((resolve) => { finish = resolve; });
+    const sup = loadView('bond-supervisor', {
+      ...model, ...host, layout: () => null, panes: () => [],
+      api: () => { starts++; return pending; },
+    });
+    sup.embedded = true;
+    const cx = { notify() {} };
+    const opening = sup.requestOpen(cx);
+    await sup.requestOpen(cx);
+    assert.strictEqual(starts, 1);
+    state.set('bond.supervisor.back', 41);
+    board.supervisorNavigation(cards);
+    const count = steps.length;
+    finish({ status: 'running', terminal: 'supervisor' });
+    await opening;
+    assert.strictEqual(steps.length, count);
   });
 });

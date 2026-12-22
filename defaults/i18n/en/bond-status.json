@@ -1,4 +1,5 @@
 {
+  "update.short": "Update…",
   "api.connecting": "API: connecting…",
   "api.error": "API: {error}",
   "api.up": "API up",

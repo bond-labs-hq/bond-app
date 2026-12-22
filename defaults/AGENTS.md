@@ -18,15 +18,41 @@ mod. Nothing in the default interface is special: the spaces sidebar, the
 agents list, the tab bar, menus, dialogs and notifications are built
 from the same parts you have.
 
-In the Bond board, **⋯ → New Dockerless ticket** creates a ready ticket for
-an existing absolute directory on the orchestrator host. Launching it opens
-the selected locally installed agent in that directory. Git operations use
-the existing checkout and the host account.
+In the Bond board, **New ticket → Local folder** and **⋯ → New Dockerless
+ticket** open the same form. Enter the absolute path of an existing directory
+on the orchestrator host. Check the agent, supervision (on by default) and
+timeout (0 means unlimited). Tickets without outstanding prerequisites start in Ready. Launching
+it lets the locally installed agent edit files in that directory with the
+host account and its sessions.
 
-**New ticket → Options → No container (on this computer)** is the other way:
-a normal single-repo ticket whose run clones the repo into
+**New ticket → Options → No container (on this computer)** creates a
+single-repo ticket whose run clones the repo into
 `~/.bond-app/runs/<run>` and runs the agent there, as the person and with
 their logins, with no container. It delivers like any run (`bond-app pr`).
+
+**Board** opens first. Select a ticket to inspect its team, branch and links
+without moving terminals. Click it again or use the sidebar for the session
+or launch dialog. **Map** or **Blocks N** follows the selected chain. Arrows
+go from prerequisite to dependent. **Repositories** emphasizes the location
+of each ticket. **Board** restores the filters and scroll position.
+
+Use **Depends on…** on creation or **Edit prerequisites** to choose other
+tickets. A finished prerequisite still requires **Accept delivery** after
+review. Accepting never starts agents. **Import from Kanvas** reads a local
+kanvas.json, matches task IDs to tickets and previews the new links. Check
+the mapping before **Save links**. No instructions or approvals are imported.
+
+On a narrow board, **Columns** in the title bar holds the state filters.
+Select a state there or click its column heading to expand it. Scroll the
+cards under the fixed heading and choose **Show all columns** to return.
+In a narrow ticket session, **Shell** moves into **⋯**. Tab and Shift+Tab
+move between controls. Enter or Space activates a focused button.
+Long result lists in ticket, hub and catalog forms have page controls
+above the results, including **Last** to jump to the end.
+
+In Supervisor, **Go to ticket** focuses the ticket's terminal, even when
+both tabs share a space. If the ticket has no terminal available, Supervisor
+stays open and explains why. **Back to ticket** restores the original view.
 
 ## Two programs
 
@@ -200,9 +226,23 @@ agents of each run (`bond-agents`) and the status bar (`bond-status`).
 Ajustes is the `bond-settings` overlay. The title bar's «Supervisor» button
 opens the factory supervisor (`bond-supervisor`) in the agents sidebar — it
 talks from the central console, and its proposals (with «Go to ticket») are
-decided in that sidebar; the board's new-ticket form carries a «Supervisable»
+decided in that sidebar. Use «Back to board» or «Back to ticket» in the fixed
+header or the title bar to restore the previous view without closing terminals.
+The sidebar's × only hides it. Long board columns are paginated. The arrows
+below the column heading change the page. Search covers every page. «Go to ticket» makes that ticket the starting
+point for the next visit. The board's new-ticket form carries a «Supervisable»
 check (ticked by default) saying whether the supervisor may help that ticket
-mechanically. The `bond-*` mods talk to the bond
+mechanically. Enable «Loop mode» on a hub or Dockerless ticket, then choose
+«Start loop» in Agents. The supervised default uses the local team preferences
+from Settings → Loop. Each phase has separate development and review worktrees.
+Plans live in `docs/plans/` or `project-docs/plans/` and logs in `docs/loops/`.
+Existing folders require manual delivery. Supervised runs integrate into the
+ticket branch, with publishing off by default. Free mode keeps the previous
+iteration and delivery behavior. Story and loop text fields grow up to a readable number of
+lines, then scroll inside the form. The loop counter uses the trimmed text
+that will be sent. Invalid ticket or loop submissions keep the draft, show
+the first error by the actions and move focus to the relevant field when
+available. The `bond-*` mods talk to the bond
 orchestrator's local API (`http://127.0.0.1:6969/api/v1`, token in
 `~/.bond-app/token`); without it the board says it can't connect.
 `bond` is also the fallback for a layout that can't load. The upstream
@@ -1406,8 +1446,9 @@ All of it is in `herdr.d.ts`. In short:
   input (a stronger border), foreground, muted, dim, accent,
   accent_foreground, solid and solid_foreground (a primary button),
   selection, working, blocked, done, idle, unknown, ansi0..15; light and
-  dark themes name the same ones), `settings()` (with `dark`: the
-  appearance now), `keys()`, `commands()` (every app
+  dark themes name the same ones), `settings()` (with `dark` for the
+  current appearance and `appearance` for the preference, `system`,
+  `light` or `dark`), `keys()`, `commands()` (every app
   command, its arguments and what it does), `layouts()` (the layout names).
   `focused().agent` is the agent an agent block shows.
   `focused().space`/`tab` describe the current window context. With a layout terminal

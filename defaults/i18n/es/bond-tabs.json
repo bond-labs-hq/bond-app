@@ -1,4 +1,6 @@
 {
+  "hide": "Ocultar pestaña y mantener la terminal activa",
+  "close": "Cerrar pestaña y terminar la sesión",
   "new": "Nueva pestaña",
   "console.show": "Mostrar consola",
   "console.hide": "Ocultar consola",

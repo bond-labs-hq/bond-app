@@ -406,6 +406,8 @@ struct Overlay {
     size: Size<f32>,
     expires: Option<Instant>,
     focus: FocusHandle,
+    /// The Tab stop that opened this dialog or menu. It may disappear while open.
+    opener: Option<gpui::WeakFocusHandle>,
     /// Blocks instead of one mod (terminals too), ids prefixed with the overlay's.
     layout: Option<Node>,
     /// `at: "top"`: centered, this far below the window's top.
@@ -4297,6 +4299,7 @@ impl AppWindow {
             _ => 5000.0,
         });
         let slot = format!("overlay:{id}");
+        let opener = window.focused(cx).filter(|handle| kind.modal_keys() && handle.tab_stop).map(|handle| handle.downgrade());
         // The frame takes the keyboard first, so a mod that focuses itself while loading wins.
         let focus = cx.focus_handle();
         if kind.modal_keys() {
@@ -4322,6 +4325,7 @@ impl AppWindow {
             size,
             expires: (kind == OverlayKind::Toast).then(|| Instant::now() + Duration::from_millis(timeout as u64)),
             focus,
+            opener,
             layout,
             top,
             fit,
@@ -4402,12 +4406,17 @@ impl AppWindow {
             } else {
                 self.publish_shown_copies();
             }
-            // The keyboard never ends up nowhere: back to a dialog still open,
-            // else the pane, else the window (where the app's keys work). A
-            // window in the background had none to give back (one that had it:
-            // `restore_focus` runs on its own when its focus goes).
-            if o.kind.modal_keys() {
-                self.restore_focus(window, cx);
+            // Closing a background dialog must leave the top one in control.
+            // Reuse a live Tab stop only inside the remaining modal scope.
+            if o.kind.modal_keys() && !self.overlays[i..].iter().any(|other| other.kind.modal_keys()) {
+                let parent = self.overlays.iter().rev().find(|other| other.kind.modal_keys());
+                if let Some(opener) = o.opener.and_then(|weak| weak.upgrade())
+                    && parent.is_none_or(|other| other.focus.contains(&opener, window))
+                {
+                    opener.focus(window, cx);
+                } else {
+                    self.restore_focus(window, cx);
+                }
             }
             cx.notify();
         }
@@ -5396,6 +5405,7 @@ impl AppWindow {
     }
 
     fn render_overlays(&self, viewport: Size<Pixels>, rendered_dividers: &mut HashSet<(String, usize)>, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use gpui_base::FocusTrapElement;
         let mut windows = Vec::new();
         let mut overlays = Vec::new();
         let mut toasts = Vec::new();
@@ -5456,7 +5466,7 @@ impl AppWindow {
                         .items_center()
                         .justify_center()
                         .when(!o.modal, |d| d.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, w, cx| this.close_overlay(&id, w, cx))))
-                        .child(body)
+                        .child(body.focus_trap(format!("trap-{}", o.id), &o.focus))
                         .into_any_element(),
                 ),
                 OverlayKind::Popup => {
@@ -5474,7 +5484,7 @@ impl AppWindow {
                                 let id = o.id.clone();
                                 move |this, _, w, cx| this.close_overlay(&id, w, cx)
                             }))
-                            .child(position_popup(at, body))
+                            .child(position_popup(at, body.focus_trap(format!("trap-{}", o.id), &o.focus)))
                             .into_any_element(),
                     );
                 }
@@ -5518,9 +5528,10 @@ impl AppWindow {
                 .children(update_pill_slot)
                 .into_any_element(),
         );
-        windows.extend(overlays);
+        // Persistent update notices belong below dialogs and their action rows.
         windows.extend(update_error);
         windows.extend(update_pill);
+        windows.extend(overlays);
         windows
     }
 }
@@ -5722,7 +5733,7 @@ fn nearest(cur: Bounds<Pixels>, dir: &str, candidates: impl IntoIterator<Item = 
         .map(|(_, _, _, id)| id)
 }
 
-fn position_popup(at: Point<Pixels>, body: Stateful<Div>) -> Anchored {
+fn position_popup(at: Point<Pixels>, body: impl IntoElement) -> Anchored {
     anchored()
         .position(point(at.x.max(px(8.0)), at.y.max(px(8.0))))
         .snap_to_window_with_margin(px(8.0))
@@ -7440,6 +7451,11 @@ export default class Probe extends View {
         });
 
         seed(cx, "bond", true, "6", true);
+        // Reset mounts the shipped board. Keep the real layout and its state,
+        // but avoid file reads from worker threads in GPUI's test scheduler.
+        for name in ["bond-board", "bond-agents", "bond-status", "bond-supervisor"] {
+            std::fs::write(crate::mods::mods_dir().join(name).join("main.js"), "export default () => null;").unwrap();
+        }
         view.update_in(cx, |this, window, cx| this.run("layout.reset", json!({"name":"bond"}), window, cx));
         assert_eq!(std::fs::read_to_string(super::layout_path("bond")).unwrap(), include_str!("../defaults/layouts/bond.json"));
         assert!(!super::state_path("bond").exists());
@@ -9420,6 +9436,62 @@ export default class SystemToast extends View {
         let (id, name) = notify(cx);
         assert_eq!(name, "toast");
         assert!(shown(&id, cx), "an unknown mod falls back to the shipped toast, which stays");
+    }
+
+    #[test]
+    fn closing_a_modal_returns_to_its_tab_stop() {
+        in_own_process("modal_tab_return");
+    }
+
+    #[gpui::test]
+    fn modal_tab_return(cx: &mut gpui::TestAppContext) {
+        use serde_json::json;
+        if !running_alone("modal_tab_return") { return; }
+        let fixture = r#"import { View, div } from "gpui-kit";
+import { props } from "herdr";
+export default class Fixture extends View {
+  render() {
+    const n = props()?.overlay ? 2 : 105;
+    return div().size_full().children(Array.from({length: n}, (_, i) =>
+      div().id("item-" + i).tab_index(0).size(12).on_click(() => {})));
+  }
+}"#;
+        let layout = json!({ "id": "root", "type": "block", "content": { "mod": "trigger" } });
+        let (view, cx) = open_window(cx, "trigger", fixture, layout);
+        view.update_in(cx, |this, window, cx| {
+            window.focus_next(cx);
+            let opener = window.focused(cx).unwrap();
+            assert!(opener.tab_stop);
+            let dialog = json!({ "kind": "dialog", "mod": "trigger" });
+            this.open_overlay("one".into(), dialog.clone(), window, cx);
+            assert!(!opener.is_focused(window));
+            this.close_overlay("one", window, cx);
+            assert!(opener.is_focused(window));
+            this.open_overlay("two".into(), dialog, window, cx);
+        });
+        cx.run_until_parked();
+        let trap = view.update(cx, |this, _| this.overlays.last().unwrap().focus.clone());
+        // The frame takes focus before its mod is mounted. Simulate focus on
+        // the first control inside the mod, where ShellRoot handles traversal.
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        let first = cx.update(|window, cx| {
+            window.focus_next(cx);
+            assert!(trap.contains_focused(window, cx));
+            window.focused(cx).unwrap()
+        });
+        assert!(first.tab_stop);
+        cx.simulate_keystrokes("shift-tab");
+        cx.update(|window, cx| {
+            assert!(trap.contains_focused(window, cx));
+            assert!(!first.is_focused(window));
+        });
+        cx.simulate_keystrokes("tab");
+        cx.update(|window, _| assert!(first.is_focused(window)));
+        view.update_in(cx, |this, window, cx| {
+            this.open_overlay("three".into(), json!({ "kind": "popup", "mod": "trigger" }), window, cx);
+            this.close_overlay("two", window, cx);
+            assert!(this.overlays.last().unwrap().focus.is_focused(window));
+        });
     }
 
     #[test]

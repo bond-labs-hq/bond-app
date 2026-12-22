@@ -49,8 +49,14 @@ export async function api(path, opts = {}) {
     headers["Content-Type"] = "application/json";
     init.body = JSON.stringify(opts.body);
   }
-  const res = await fetch(`${await apiBase()}${path}`, init);
-  const text = await res.text();
+  let res, text;
+  try {
+    res = await fetch(`${await apiBase()}${path}`, init);
+    text = await res.text();
+  } catch {
+    // Network exceptions can contain the full URL, including its query string.
+    throw new Error(tr("bond-api.connection"));
+  }
   let data = null;
   try {
     data = text ? JSON.parse(text) : null;
@@ -60,7 +66,17 @@ export async function api(path, opts = {}) {
   if (!res.ok) {
     // A rotated token (orchestrator data dir recreated): read it again next time.
     if (res.status === 401) token = null;
-    throw new Error((data && data.error) || `HTTP ${res.status}`);
+    // Keep actionable field errors and source codes. Never echo a proxy page,
+    // a credential or a stack trace in a dialog, toast or status bar.
+    const reason = typeof data?.error === "string" ? data.error.trim() : "";
+    const status = res.status;
+    const sensitive = /bearer\s|token|password|secret|api[_-]?key|authorization|:\/\/[^/\s]+@|gh[pousr]_|github_pat_|sk-[\w-]{12,}/i.test(reason);
+    if (status === 401 || status === 403 || status >= 500 || status === 429 ||
+        !reason || sensitive || reason.includes(auth) || reason.length > 200 || /[\r\n]/.test(reason)) {
+      const key = status === 401 || status === 403 ? "access" : status >= 500 || status === 429 ? "retry" : "invalid";
+      throw new Error(`${tr("bond-api." + key)} (HTTP ${status})`);
+    }
+    throw new Error(reason);
   }
   return data;
 }
@@ -152,5 +168,6 @@ function bondAppCommand(args, done) {
 
 /** The API's base URL, for messages (CONFIG.api until the first call has read ~/.bond-app/api-url). */
 export function apiUrl() {
-  return base || CONFIG.api;
+  // Diagnostics only. Keep credentials and query parameters out of messages.
+  return (base || CONFIG.api).split(/[?#]/)[0].replace(/^(https?:\/\/)[^/]*@/i, "$1");
 }
