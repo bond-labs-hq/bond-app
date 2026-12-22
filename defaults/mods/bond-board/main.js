@@ -19,7 +19,7 @@
 // | "create" | "create-dockerless" | "pick", ... } when this mod is opened as a dialog or popup by the board.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, ScrollHandle } from "gpui-base";
-import { run, spaces, panes, props, theme, openOverlay, closeOverlay, notify, shared, setShared, exec, home, t as tr } from "herdr";
+import { run, spaces, panes, props, theme, openOverlay, closeOverlay, notify, shared, setShared, exec, home, t as tr, settings } from "herdr";
 import { api, hcGet, apiUrl } from "./api.js";
 import { CONFIG } from "./config.js";
 import {
@@ -84,6 +84,7 @@ export default class BondBoard extends View {
     this.busy = false;
     this.error = null;
     this.handle = cx.focus_handle();
+    if (p.overlay) this.handle.focus();
     if (this.view === "board") {
       // Shared values survive a restart, the board's session selection does not.
       this.endSupervisorVisit();
@@ -1503,7 +1504,7 @@ export default class BondBoard extends View {
     const gridWidth = Math.max(1, width - 18); // column padding and borders
     const tiles = Math.max(1, Math.floor((gridWidth + 8) / 300));
     const tileWidth = Math.floor((gridWidth - (tiles - 1) * 8) / tiles);
-    const header = h_flex().flex_none().items_center().justify_between().gap(6).p(4).border_b(1).border_color(colBorder)
+    const header = h_flex().flex_none().flex_wrap().items_center().justify_between().gap(6).p(4).border_b(1).border_color(colBorder)
       .child(h_flex().id(`col-heading-${col.id}`).items_center().gap(6).min_w(0)
         .when(!alone, (el) => focusable(el, t).cursor_pointer().tooltip(tr("bond-board.column.expand"))
           .on_click((_e, cx) => { setShared(FILTER_KEY, { ...(shared(FILTER_KEY) ?? {}), column: col.id }); cx.notify(); }))
@@ -1554,7 +1555,7 @@ export default class BondBoard extends View {
   renderSessionBar(card) {
     const t = theme();
     const colColor = stateColor(t, card.column);
-    const room = this.sessionWidth ?? Infinity;
+    const room = (this.sessionWidth ?? Infinity) / settings().zoom;
     const primary = this.primaryAction(card);
     const repo = card.hub
       ? String(card.hub.label || card.hub.url || "hub").replace(/^hub\s+/i, "")
@@ -1711,7 +1712,8 @@ export default class BondBoard extends View {
 
     // A horizontal scroll container measures children at their intrinsic width.
     // Allocate each lane explicitly so long titles never push its header off screen.
-    const available = this.columnsWidth ?? UI.columnWidth * columns.length;
+    // Size callbacks report window pixels. Mod widths are specified before zoom.
+    const available = this.columnsWidth == null ? UI.columnWidth * columns.length : this.columnsWidth / settings().zoom;
     const laneWidth = Math.max(194, Math.floor((available - 8 * (columns.length - 1)) / columns.length));
     return v_flex().id("bond-board").size_full().p(10).gap(8).bg(t.canvas).text_color(t.foreground)
       // La API cae tras haber cargado: se conserva el último kanban; el aviso no lleva el crudo.

@@ -8,7 +8,7 @@
 // API being down.
 import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { theme, updates, openOverlay, run, exec, checking, t } from "herdr";
+import { theme, updates, openOverlay, run, exec, checking, t, settings } from "herdr";
 import { api, health, updateCommand } from "./api.js";
 import { UI, settingsOverlay, stateColor, focusable } from "./brand.js";
 import { statusSummary, updateNotice, compareVersions, MIN_HERDR_APP, MIN_HC, POLL_MS } from "./model.js";
@@ -78,7 +78,7 @@ export default class BondStatus extends View {
 
   item(id, dot, text, color, onClick) {
     const t = theme();
-    const narrow = this.width < 1050;
+    const narrow = this.width / settings().zoom < 1050;
     const label = id === "st-bond-update" ? tr("update.short")
       : narrow && id === "st-github" ? "GitHub" : narrow && id === "st-azure" ? "Azure"
       : narrow && id === "st-jira" ? "Jira" : text;
@@ -99,7 +99,7 @@ export default class BondStatus extends View {
       const ok = have && compareVersions(have, min) >= 0;
       return this.item(`st-${name}`, null, ok ? `${name} ${have}` : tr("version.below_min", { name, version: have ?? "?", min }), ok ? t.dim : t.blocked);
     };
-    const compact = this.width < (upd || s.versions.appNewer ? 1280 : 930);
+    const compact = this.width / settings().zoom < (upd || s.versions.appNewer ? 1280 : 930);
     const versions = `bond-app ${s.versions.app ?? "?"} · hc ${s.versions.core ?? "?"}`;
     const below = compareVersions(s.versions.app, MIN_HERDR_APP) < 0 || compareVersions(s.versions.core, MIN_HC) < 0;
     return h_flex().id("bond-status").size_full().px(8).gap(4).items_center().bg(t.chrome)

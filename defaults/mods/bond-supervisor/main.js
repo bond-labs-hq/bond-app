@@ -162,6 +162,7 @@ export default class BondSupervisor extends View {
     // abrir/volver (la conversación ocurre en la consola central).
     this.embedded = this.view === "sidebar";
     this.handle = cx.focus_handle();
+    if (p.overlay) this.handle.focus();
     if (this.view === "settings") {
       this.initSettings(cx);
       return;

@@ -3,7 +3,7 @@
 // fetched from GET /api/v1/runs/:id/team-status within the container.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, ScrollHandle } from "gpui-base";
-import { theme, run, shared, setShared, panes, spaces, terminals, props, openOverlay, closeOverlay, notify, t as tr } from "herdr";
+import { theme, run, shared, setShared, panes, spaces, terminals, props, openOverlay, closeOverlay, notify, t as tr, settings } from "herdr";
 import { api } from "./api.js";
 import { UI, stateColor, focusable } from "./brand.js";
 import { RELAUNCH_REASONS, relaunchPath, relaunchBody, relaunchNameOf, closedNotShown, closedAttentionName, stuckAgentOf, resumePath, loopStripOf, LOOP_ACTIONS, loopActionPath, loopStartBody, loopMessageBody, loopText, LOOP_TEXT_MAX, analysisWarnings, preparingNotice, cooldownNotice, POLL_MS, SELECTED_RUN_KEY, SELECTED_TICKET_KEY, REFRESH_KEY, LIVE_STATES, buildAgentsSections, isAgentTerminal, runAgentAddrs, HIDDEN_KEY, INIT_TAB, INIT_ARGV, agentIcon, isLeaderRow, rowName, rowRole, rowStats, attentionOf, machineOf, runMachine, readHidden, pruneHidden, planTabs, planPanels, panelBuildSteps, initTabToClose, runSpaceOf, strayInitSpaces, isLocalRun, localRunSpaceArgs, localInitTabToClose, LOCAL_SPACES_KEY, readLocalSpaces, rememberLocalSpace, localRunSpacePlan } from "./model.js";
@@ -24,6 +24,7 @@ export default class BondAgents extends View {
     const p = props() ?? {};
     this.view = p.view ?? "panel";
     this.handle = cx.focus_handle();
+    if (p.overlay) this.handle.focus();
     if (this.view === "agent-menu" || this.view === "analysis") return;
     if (this.view === "relaunch") {
       this.initRelaunch(p, cx);
@@ -1014,7 +1015,7 @@ export default class BondAgents extends View {
             h_flex()
               .items_center()
               .gap(4)
-              .when(!(this.sidebarWidth < 212), (el) => el.child(
+              .when(!(this.sidebarWidth / settings().zoom < 212), (el) => el.child(
                 div()
                   .px(8)
                   .py(1)

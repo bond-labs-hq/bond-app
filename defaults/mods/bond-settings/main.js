@@ -137,6 +137,7 @@ export default class BondSettings extends View {
     this.busy = false;
     this.error = null;
     this.handle = cx.focus_handle();
+    if (p.overlay) this.handle.focus();
     if (this.view === "credential") {
       // W-P3: pi gets the provider builder by default (the user rejected making people
       // hand-write models.json); the raw JSON paste stays as «modo avanzado». The other

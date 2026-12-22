@@ -227,6 +227,7 @@ export default class BondTitlebar extends View {
     // The «⋯» menu opens this mod again as a popup (props.view = "menu").
     this.view = props()?.view ?? "bar";
     this.handle = cx.focus_handle();
+    if (props()?.overlay) this.handle.focus();
     if (this.view === "menu" || this.view === "columns") return;
     if (this.view === "themes") {
       this.initThemes(cx);
@@ -557,7 +558,7 @@ export default class BondTitlebar extends View {
 
     const origin = shared("bond.supervisor.return");
     const popup = this.view === "columns";
-    const room = (this.barWidth ?? Infinity) - (mac ? 70 : w.buttons ? 110 : 0);
+    const room = (this.barWidth ?? Infinity) / settings().zoom - (mac ? 70 : w.buttons ? 110 : 0);
     const compact = room < 850;
     const tiny = room < 660;
     const stats = shared("bond.board_stats") ?? null;
