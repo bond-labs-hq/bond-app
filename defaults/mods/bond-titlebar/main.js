@@ -233,6 +233,8 @@ export default class BondTitlebar extends View {
       this.initThemes(cx);
       return;
     }
+    // Give the preview a chance to undo changes before the frame handles Esc.
+    cx.bind_keys([{ keystroke: "escape", action: "cancelThemePreview", context: "BondThemePreview" }]);
     const filter = shared(FILTER_KEY) ?? {};
     const initialSearch = String(filter.text ?? shared("bond.search") ?? "");
     this.search = InputState.new({ value: initialSearch, placeholder: tr("bond-titlebar.search") });
@@ -404,7 +406,7 @@ export default class BondTitlebar extends View {
       .child(item("menu-catalogs", `${ICONS}/catalogs.svg`, tr("bond-titlebar.menu.catalog"), true, () => { close(); openOverlay(catalogNewOverlay()); }))
       .child(item("menu-theme", `${ICONS}/palette.svg`, tr("bond-titlebar.menu.theme"), true, () => {
         close();
-        openOverlay({ mod: "bond-titlebar", kind: "dialog", modal: true, width: 780, height: 0.88, props: { view: "themes", before: active ?? "bond", beforeMode: currentMode(settings()) } });
+        openOverlay({ mod: "bond-titlebar", kind: "dialog", modal: true, width: 780, height: 0.88, props: { view: "themes", before: active ?? "bond", beforeMode: currentMode(settings()), beforeLight: settings().theme_light, beforeDark: settings().theme_dark } });
       }));
   }
 
@@ -466,7 +468,24 @@ export default class BondTitlebar extends View {
   /** «Cancelar»: the theme and the mode from before the dialog; «Usar» keeps the picked one. */
   closeThemes(keep, cx) {
     const p = props() ?? {};
-    if (!keep && this.th?.picked) useTheme(p.before ?? "bond", cx, p.beforeMode ?? "system");
+    if (!keep && this.th?.picked) {
+      // Previewing a theme can replace either half of the layout's pair.
+      if (p.beforeLight && p.beforeDark) {
+        useTheme(p.beforeLight);
+        useTheme(p.beforeDark);
+      } else {
+        useTheme(p.before ?? "bond");
+      }
+    }
+    if (!keep && this.th?.mode != null) {
+      // A mode-only preview writes settings too. Finish restoring them
+      // before closing the overlay that owns the asynchronous task.
+      cx.spawn(async () => {
+        await writeAppearance(p.beforeMode ?? "system");
+        closeOverlay(p.overlay);
+      });
+      return;
+    }
     closeOverlay(p.overlay);
   }
 
@@ -521,6 +540,8 @@ export default class BondTitlebar extends View {
       .cursor_pointer().hover((st) => st.opacity(0.85)).on_click((_e, cx) => action(cx)).child(text);
     const heading = (text) => div().text_size(UI.text.small).font_semibold().text_color(t.muted).child(text);
     return v_flex().id("bond-themes").track_focus(this.handle)
+      .key_context("BondThemePreview")
+      .on_action("cancelThemePreview", (_e, cx) => this.closeThemes(false, cx))
       .on_key_down((e, cx) => { if (e.key === "escape") { this.closeThemes(false, cx); cx.stop_propagation(); } })
       .size_full().p(18).gap(10).bg(t.popover).text_color(t.foreground).font_family(UI.fontSans)
       .child(h_flex().w_full().items_center()

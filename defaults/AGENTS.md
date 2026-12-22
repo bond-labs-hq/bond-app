@@ -1423,8 +1423,9 @@ All of it is in `herdr.d.ts`. In short:
   input (a stronger border), foreground, muted, dim, accent,
   accent_foreground, solid and solid_foreground (a primary button),
   selection, working, blocked, done, idle, unknown, ansi0..15; light and
-  dark themes name the same ones), `settings()` (with `dark`: the
-  appearance now), `keys()`, `commands()` (every app
+  dark themes name the same ones), `settings()` (with `dark` for the
+  current appearance and `appearance` for the preference, `system`,
+  `light` or `dark`), `keys()`, `commands()` (every app
   command, its arguments and what it does), `layouts()` (the layout names).
   `focused().agent` is the agent an agent block shows.
   `focused().space`/`tab` describe the current window context. With a layout terminal

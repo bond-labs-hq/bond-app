@@ -2234,7 +2234,8 @@ it('a picked theme sets the appearance, the same in the welcome and in «Tema»'
   assert.strictEqual(appearanceFor({ light: false }), 'dark', 'a dark theme keeps Bond dark');
   // «Tema» writes the appearance with the theme, and «Cancelar» puts both back.
   assert.match(barSrc, /useTheme\(slug\);\n\s*await writeAppearance\(mode\);/, 'a downloaded theme sets its appearance');
-  assert.match(barSrc, /useTheme\(p\.before \?\? "bond", cx, p\.beforeMode \?\? "system"\)/, '«Cancelar» restores theme and mode');
+  assert.match(barSrc, /useTheme\(p\.beforeLight\);\s+useTheme\(p\.beforeDark\);/, 'restore both themes');
+  assert.match(barSrc, /await writeAppearance\(p\.beforeMode \?\? "system"\);\s+closeOverlay\(p\.overlay\)/);
   assert.match(barSrc, /beforeMode: currentMode\(settings\(\)\)/);
   // The Agentes button shows the robot.
   const robot = fs.readFileSync(path.join(repoRoot, 'defaults', 'frame', 'welcome', 'bot.svg'), 'utf8');
