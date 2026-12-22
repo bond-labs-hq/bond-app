@@ -142,9 +142,8 @@ describe('bond-board: the «Supervisable» check in the new-ticket form (source 
     assert.match(src, /this\.supervisable = true;/, 'the create form opens with the check ticked');
     assert.match(src, /id\("ticket-supervisable"\)/, 'the check has its id');
     assert.match(src, /this\.supervisable = !this\.supervisable;/);
-    // Both POST paths (repo/issue and PR kinds) carry the field explicitly.
-    const passes = src.match(/supervisable: this\.supervisable,/g) ?? [];
-    assert.strictEqual(passes.length, 2, 'both validateNewTicket calls send supervisable');
+    // board-models exercises the actual POST for each destination and source.
+    assert.match(src, /supervisable: this\.supervisable,/);
     assert.match(src, /tr\("bond-board\.create\.supervisable"\)/);
     assert.match(src, /tr\("bond-board\.create\.supervisable\.hint"\)/);
     assert.match(src, /create\.summary\.supervisable_yes/, 'the folded summary says supervisable sí/no');

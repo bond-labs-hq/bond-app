@@ -18,13 +18,15 @@ mod. Nothing in the default interface is special: the spaces sidebar, the
 agents list, the tab bar, menus, dialogs and notifications are built
 from the same parts you have.
 
-In the Bond board, **⋯ → New Dockerless ticket** creates a ready ticket for
-an existing absolute directory on the orchestrator host. Launching it opens
-the selected locally installed agent in that directory. Git operations use
-the existing checkout and the host account.
+In the Bond board, **New ticket → Local folder** and **⋯ → New Dockerless
+ticket** open the same form. Enter the absolute path of an existing directory
+on the orchestrator host. Check the agent, supervision (on by default) and
+timeout (0 means unlimited). Creating the ticket leaves it in Ready. Launching
+it lets the locally installed agent edit files in that directory with the
+host account and its sessions.
 
-**New ticket → Options → No container (on this computer)** is the other way:
-a normal single-repo ticket whose run clones the repo into
+**New ticket → Options → No container (on this computer)** creates a
+single-repo ticket whose run clones the repo into
 `~/.bond-app/runs/<run>` and runs the agent there, as the person and with
 their logins, with no container. It delivers like any run (`bond-app pr`).
 

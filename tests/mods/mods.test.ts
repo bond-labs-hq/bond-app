@@ -891,9 +891,18 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
     assert.match(scratchSpec, /check passed/);
     assert.ok(scratchSpec.includes('kind-scratch') && scratchSpec.includes('kind-pr') && scratchSpec.includes('From scratch') && scratchSpec.includes('From a PR'));
 
+    assert.ok(scratchSpec.includes('kind-folder') && scratchSpec.includes('Local folder'));
+    const folder = spec([['"view":"create"', '"view":"create-dockerless"']]);
+    for (const id of ['create-block-1', 'create-block-2', 'create-block-3', 'folder-path', 'ticket-supervisable',
+      'Timeout min', 'ticket-host-model', 'agent-pi', 'agent-claude', 'agent-codex', 'agent-copilot', 'agent-agy',
+      'create-summary', 'dlg-create', 'local sessions']) assert.ok(folder.includes(id), id);
+    for (const id of ['src-github', 'repo-list', 'pr-list', 'opts-toggle', 'ticket-bondify', 'ticket-docker', 'ticket-loop']) {
+      assert.ok(!folder.includes(id), id);
+    }
+
     // 2. Modo «Desde una PR»: lista con loading/error/vacío, chip de host y PR de fork deshabilitada.
     const prList = spec([
-      ['this.createKind = "scratch";', 'this.createKind = "pr";'],
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
       ['this.prResults = null;', 'this.prResults = [{ url: "https://github.com/org/api/pull/42", host: "github", number: 42, title: "Arreglar login", repo_label: "org/api", draft: false }, { url: "https://dev.azure.com/acme/P/_git/web/pullrequest/9", host: "azure", number: 9, title: "Fork PR", repo_label: "acme/P/web", is_fork: true }];'],
     ]);
     assert.ok(prList.includes('pr-list') && prList.includes('Arreglar login') && prList.includes('#42'));
@@ -906,7 +915,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
 
     // 3. PR elegida: rellena Qué (título/historia editables), fija Dónde (sin buscador ni base editable) y resumen «PR #n · rama X → base».
     const prPicked = spec([
-      ['this.createKind = "scratch";', 'this.createKind = "pr";'],
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
       ['this.pickedPr = null;', 'this.pickedPr = { kind: "pr", host: "github", url: "https://github.com/org/api/pull/42", repo_url: "https://github.com/org/api.git", repo_label: "org/api", number: 42, title: "Arreglar login", body: "Detalle", head: "feat/login", base: "main", state: "open", is_fork: false, is_hub: false };'],
       ['this.prChoosing = true;', 'this.prChoosing = false;'],
     ]);
@@ -917,7 +926,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
 
     // 4. Rama sin PR y hub: resumen «rama X → base» y «hub» (y Motor de equipo al abrir Opciones).
     const branchHub = spec([
-      ['this.createKind = "scratch";', 'this.createKind = "pr";'],
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
       ['this.pickedPr = null;', 'this.pickedPr = { kind: "branch", host: "github", url: "https://github.com/org/hub/tree/feat/x", repo_url: "https://github.com/org/hub.git", repo_label: "org/hub", title: "feat/x", body: "", head: "feat/x", base: "main", state: "open", is_fork: false, is_hub: true };'],
       ['this.prChoosing = true;', 'this.prChoosing = false;'],
       ['this.optionsOpen = false;', 'this.optionsOpen = true;'],
@@ -927,7 +936,7 @@ describe('herdr-app mods and layout (P3 criterion 6)', () => {
 
     // 5. P5: PR de un repo con hubs propuestos -> selector 'Hub' + 'Ninguno (solo este repo)', lista de repos del hub y resumen.
     const repoWithHubs = spec([
-      ['this.createKind = "scratch";', 'this.createKind = "pr";'],
+      ['this.createKind = folder ? "folder" : "scratch";', 'this.createKind = "pr";'],
       ['this.pickedPr = null;', 'this.pickedPr = { kind: "pr", host: "azure", url: "https://dev.azure.com/veltechai/NAVIS/_git/api/pullrequest/17", repo_url: "https://dev.azure.com/veltechai/NAVIS/_git/api", repo_label: "veltechai/NAVIS/api", number: 17, title: "Vertical", body: "", head: "feat/v", base: "develop", state: "open", is_fork: false, is_hub: false, hubs: [{ url: "https://dev.azure.com/veltechai/NAVIS/_git/ismHUB", name: "ismHUB" }], hub: { url: "https://dev.azure.com/veltechai/NAVIS/_git/ismHUB", name: "ismHUB", base: "develop", repos: [{ name: "api", url: "https://dev.azure.com/veltechai/NAVIS/_git/api", base: "develop", branch_exists: true, pr_url: "https://dev.azure.com/veltechai/NAVIS/_git/api/pullrequest/17" }, { name: "web", url: "https://dev.azure.com/veltechai/NAVIS/_git/web", base: "develop", branch_exists: false, pr_url: null }] } }; this.pickedPrHub = "https://dev.azure.com/veltechai/NAVIS/_git/ismHUB";'],
       ['this.prChoosing = true;', 'this.prChoosing = false;'],
     ]);

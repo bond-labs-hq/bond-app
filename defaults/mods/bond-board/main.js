@@ -16,7 +16,7 @@
 // theme through brand.js (stateColor), never as literals here.
 //
 // Props: none (the board), or { view: "launch" | "cancel" | "deliver" | "nudge" | "approve"
-// | "create" | "pick", ... } when this mod is opened as a dialog or popup by the board.
+// | "create" | "create-dockerless" | "pick", ... } when this mod is opened as a dialog or popup by the board.
 import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, ScrollHandle } from "gpui-base";
 import { run, spaces, panes, props, theme, openOverlay, closeOverlay, notify, shared, setShared, exec, home, t as tr } from "herdr";
@@ -166,14 +166,8 @@ export default class BondBoard extends View {
       this.initHubNew(cx, "catalog");
       return;
     }
-    if (this.view === "create-dockerless") {
-      this.fields = { title: InputState.new(), hostPath: InputState.new() };
-      this.story = TextareaState.new({ placeholder: tr("bond-board.create.story.placeholder") });
-      this.story.set_auto_grow(5, 9);
-      this.agent = "pi";
-      this.fields.title.focus();
-      return;
-    }
+    const folder = this.view === "create-dockerless";
+    if (folder) this.view = "create";
     if (this.view === "create") {
       this.mode = "repo";
       this.agent = "pi";
@@ -192,6 +186,7 @@ export default class BondBoard extends View {
       });
       this.fields = {
         title: InputState.new({ placeholder: tr("bond-board.create.title.placeholder") }),
+        hostPath: InputState.new(),
         model: InputState.new({ placeholder: tr("bond-board.create.model.placeholder") }),
         issue: InputState.new({ placeholder: tr("bond-board.create.issue.placeholder") }),
         repo: InputState.new({ placeholder: tr("bond-board.create.repo.placeholder") }),
@@ -203,10 +198,10 @@ export default class BondBoard extends View {
         memory: InputState.new({ value: "", placeholder: tr("bond-board.create.memory.placeholder") }),
         loopMax: InputState.new({ value: "10", placeholder: tr("bond-board.create.loop_max.placeholder") }),
       };
-      for (const [field, key] of [["title", "title"], ["base", "base"], ["loopMax", "loop"],
+      for (const [field, key] of [["title", "title"], ["hostPath", "hostPath"], ["base", "base"], ["loopMax", "loop"],
         ["timeout", "timeout"], ["memory", "memory_gib"], ["budget", "budget"]]) {
         this.fields[field].on("change", (_event, cx) => {
-          if (!this.errors[key]) return;
+          if (!this.errors[key] && key !== "hostPath" && key !== "timeout") return;
           delete this.errors[key];
           cx.notify();
         });
@@ -303,7 +298,7 @@ export default class BondBoard extends View {
       // Alta en tres bloques (Qué · Dónde · Quién; decisión 2026-11-24): la historia se ve y
       // se edita; el repo se elige aparte de la issue, con favoritos, recientes, GitHub y Azure.
       this.source = "github"; // github | jira | manual
-      this.createKind = "scratch"; // scratch | pr
+      this.createKind = folder ? "folder" : "scratch"; // scratch | pr | folder
       this.prQuery = InputState.new({ placeholder: tr("bond-board.create.pr_query.placeholder") });
       this.prQuery.on("change", (_e, cx) => this.searchPrsSoon(cx));
       this.prResults = null;
@@ -332,8 +327,10 @@ export default class BondBoard extends View {
       this.listRepos = []; // «Varios (hub)»: { url, label }
       this.optionsOpen = false;
       this.repoQuery.on("change", (_e, cx) => this.suggestReposSoon(cx));
-      this.loadPool(cx);
-      this.suggestRepos(cx, "");
+      if (!folder) {
+        this.loadPool(cx);
+        this.suggestRepos(cx, "");
+      }
       this.fields.title.focus();
       return;
     }
@@ -656,55 +653,12 @@ export default class BondBoard extends View {
   create(cx) {
     if (this.busy) return;
     const v = (k) => this.fields[k].value();
-    let modelVal = null;
-    const onHost = this.host && this.hostAvailable();
-    if (this.agent === "pi" && !onHost) {
-      const models = Array.isArray(this.setup?.models) ? this.setup.models : [];
-      if (models.length > 0) {
-        modelVal = this.selectedModel || null;
-      } else {
-        modelVal = v("model") || null;
-      }
-    }
-    // Dónde: the chosen repo (or the typed URL) and the chips of «Varios (hub)».
-    const repoUrl = this.repoSel?.url ?? v("repo");
-    const reposText = this.listRepos.map((r) => r.url).join("\n");
-    const storyText = String(this.story.value() ?? "");
-    const check = this.createKind === "pr"
-      ? validateNewTicket({
-          kind: "pr",
-          source_pr_url: this.pickedPr?.url ?? "",
-          is_hub: Boolean(this.pickedPr?.is_hub),
-          hub_url: !this.pickedPr?.is_hub && this.pickedPrHub ? this.pickedPrHub : undefined,
-          title: v("title"), model: modelVal, agent: this.agent, team_engine: this.team_engine,
-          budget: v("budget"), timeout: v("timeout"), memory_gib: v("memory"),
-          story: storyText.trim() ? storyText : this.pickedPr ? "" : undefined,
-          bondify: this.bondify,
-          supervisable: this.supervisable,
-          host: onHost,
-          docker: this.docker,
-          host_browser: this.hostBrowser,
-          compress_context: this.compressContext && compressApplies(this.agent, this.headroomPi).applies,
-          azure_login: this.azureLoginOn && Boolean(this.azureSession?.configured), azure_subscription: azureChoices(this.azureSession, this.azureTenantSel ?? null, this.azureSub ?? null).subscription,
-          loop: this.loop && this.loopAvailable(), loop_max: v("loopMax"), loop_unlimited: this.loopUnlimited,
-        })
-      : validateNewTicket({
-          title: v("title"), issue: v("issue"), mode: this.mode, repo: repoUrl, repos: reposText, hub: v("hub"),
-          base: v("base"), model: modelVal, agent: this.agent, team_engine: this.team_engine, budget: v("budget"), timeout: v("timeout"), memory_gib: v("memory"),
-          // Desmarcado con issue que trae cuerpo = story "" explícita (el agente arranca sin
-          // historia); sin issue o sin cuerpo = undefined (comportamiento heredado).
-          // The story is what the box holds: emptied on purpose with an issue = "" (the agent
-          // starts without it); nothing typed and no issue = undefined (legacy behaviour).
-          story: storyText.trim() ? storyText : this.pickedIssue ? "" : undefined,
-          bondify: this.bondify,
-          supervisable: this.supervisable,
-          host: onHost,
-          docker: this.docker,
-          host_browser: this.hostBrowser,
-          compress_context: this.compressContext && compressApplies(this.agent, this.headroomPi).applies,
-          azure_login: this.azureLoginOn && Boolean(this.azureSession?.configured), azure_subscription: azureChoices(this.azureSession, this.azureTenantSel ?? null, this.azureSub ?? null).subscription,
-          loop: this.loop && this.loopAvailable(), loop_max: v("loopMax"), loop_unlimited: this.loopUnlimited,
-        });
+    const common = {
+      title: v("title"), agent: this.agent, timeout: v("timeout"), supervisable: this.supervisable,
+    };
+    const check = validateNewTicket(this.createKind === "folder"
+      ? { ...common, kind: "folder", host_path: v("hostPath"), story: this.story.value() }
+      : { ...common, ...this.repoTicketFields(v) });
     this.errors = check.errors;
     this.error = null;
     if (!check.ok) {
@@ -715,23 +669,58 @@ export default class BondBoard extends View {
     this.saveTicket(check.body, cx);
   }
 
+  repoTicketFields(v) {
+    let modelVal = null;
+    const onHost = this.host && this.hostAvailable();
+    if (this.agent === "pi" && !onHost) {
+      const models = Array.isArray(this.setup?.models) ? this.setup.models : [];
+      if (models.length > 0) {
+        modelVal = this.selectedModel || null;
+      } else {
+        modelVal = v("model") || null;
+      }
+    }
+    const fromPr = this.createKind === "pr";
+    const source = fromPr ? {
+      kind: "pr",
+      source_pr_url: this.pickedPr?.url ?? "",
+      is_hub: Boolean(this.pickedPr?.is_hub),
+      hub_url: !this.pickedPr?.is_hub && this.pickedPrHub ? this.pickedPrHub : undefined,
+    } : {
+      issue: v("issue"), mode: this.mode, repo: this.repoSel?.url ?? v("repo"),
+      repos: this.listRepos.map((r) => r.url).join("\n"), hub: v("hub"), base: v("base"),
+    };
+    // Emptying an imported story is explicit. With no source, leave the server default.
+    const story = String(this.story.value() ?? "");
+    const picked = fromPr ? this.pickedPr : this.pickedIssue;
+    return {
+      ...source, story: story.trim() ? story : picked ? "" : undefined,
+      model: modelVal, team_engine: this.team_engine, budget: v("budget"), memory_gib: v("memory"),
+      bondify: this.bondify, host: onHost, docker: this.docker, host_browser: this.hostBrowser,
+      compress_context: this.compressContext && compressApplies(this.agent, this.headroomPi).applies,
+      azure_login: this.azureLoginOn && Boolean(this.azureSession?.configured),
+      azure_subscription: azureChoices(this.azureSession, this.azureTenantSel ?? null, this.azureSub ?? null).subscription,
+      loop: this.loop && this.loopAvailable(), loop_max: v("loopMax"), loop_unlimited: this.loopUnlimited,
+    };
+  }
+
   firstCreateError() {
-    return ["title", "source_pr_url", "issue", "repo", "repos", "hub", "base", "agent",
+    return ["title", "source_pr_url", "issue", "hostPath", "repo", "repos", "hub", "base", "agent",
       "model", "loop", "timeout", "memory_gib", "budget", "verify"].find((key) => this.errors?.[key]);
   }
 
   revealCreateError() {
     const key = this.firstCreateError();
-    const advanced = ["loop", "timeout", "memory_gib", "budget"].includes(key);
+    const atEnd = ["loop", "timeout", "memory_gib", "budget"].includes(key);
     const field = {
       source_pr_url: this.prQuery, issue: this.source === "jira" ? this.jiraQuery : this.issueQuery,
       repo: this.repoQuery, memory_gib: this.fields.memory,
       loop: this.loopUnlimited ? null : this.fields.loopMax,
     };
-    if (advanced) this.optionsOpen = true;
+    if (atEnd && this.createKind !== "folder") this.optionsOpen = true;
     if (key === "repo") this.repoChoosing = true;
-    const block = advanced ? 4 : ["agent", "model"].includes(key) ? 3
-      : ["repo", "repos", "hub", "base"].includes(key) ? 2 : 1;
+    const block = atEnd ? 4 : ["agent", "model"].includes(key) ? 3
+      : ["hostPath", "repo", "repos", "hub", "base"].includes(key) ? 2 : 1;
     this.createScroll?.scroll_to_item(block);
     (Object.hasOwn(field, key) ? field[key] : this.fields[key])?.focus?.();
   }
@@ -750,7 +739,16 @@ export default class BondBoard extends View {
         closeOverlay(p.overlay);
       } catch (e) {
         // The API's own validation (e.g. an agent the runner image doesn't carry, or source_*).
-        this.error = formatSourceError(e);
+        const message = formatSourceError(e);
+        if (body.host_path && message.includes("Field 'host_path'")) {
+          // The user may already have corrected the directory while the POST was pending.
+          if (body.host_path === this.fields.hostPath.value().trim()) {
+            this.errors.hostPath = tr(message.includes("absolute") ? "bond-board.dockerless.path_absolute" : "bond-board.dockerless.path_missing");
+            this.revealCreateError();
+          }
+        } else {
+          this.error = message;
+        }
         this.busy = false;
         cx.notify();
       }
@@ -769,7 +767,7 @@ export default class BondBoard extends View {
       cx.stop_propagation();
     }
     // Enter en el panel de repos busca en GitHub sin salir del teclado.
-    if (e.key === "enter" && this.view === "create" && this.issuePanel === "repos") {
+    if (e.key === "enter" && this.view === "create" && this.createKind === "scratch" && this.issuePanel === "repos") {
       this.searchReposOn(cx);
       cx.stop_propagation();
     }
@@ -2163,6 +2161,7 @@ export default class BondBoard extends View {
    * on in both). Only what the person has not touched, and only when the kind changes.
    */
   applyKindDefaults() {
+    if (this.createKind === "folder") return;
     const hub = this.loopAvailable();
     const usableAzure = Boolean(this.azureSession?.configured) && !this.azureSession?.expired;
     const key = `${hub}:${usableAzure}`;
@@ -2629,8 +2628,9 @@ export default class BondBoard extends View {
       this.pickedIssue = null;
       this.fields.issue.set_value("");
     });
-    const rows = [h_flex().gap(6).child(src("github", "GitHub")).child(src("jira", "Jira")).child(src("manual", tr("bond-board.create.source.manual")))];
-    if (this.source !== "manual") {
+    const folder = this.createKind === "folder";
+    const rows = folder ? [] : [h_flex().gap(6).child(src("github", "GitHub")).child(src("jira", "Jira")).child(src("manual", tr("bond-board.create.source.manual")))];
+    if (!folder && this.source !== "manual") {
       if (this.pickedIssue && !this.choosing) {
         rows.push(h_flex().gap(8).items_center()
           .child(div().flex_1().min_w(0).child(this.createIssueRow(this.pickedIssue, true)))
@@ -2668,14 +2668,21 @@ export default class BondBoard extends View {
     rows.push(v_flex().gap(3)
       .child(h_flex().items_center()
         .child(div().flex_1().text_size(UI.text.small).font_medium().text_color(t.muted).child(tr("bond-board.create.story")))
-        .child(div().text_size(UI.text.small).text_color(t.dim).child(this.pickedIssue ? (this.pickedIssue.key || this.pickedIssue.number ? tr("bond-board.create.story.from", { issue: this.pickedIssue.key ?? `#${this.pickedIssue.number}` }) : tr("bond-board.create.story.from_issue")) : tr("bond-board.create.story.by_hand"))))
+        .child(div().text_size(UI.text.small).text_color(t.dim).child(!folder && this.pickedIssue ? (this.pickedIssue.key || this.pickedIssue.number ? tr("bond-board.create.story.from", { issue: this.pickedIssue.key ?? `#${this.pickedIssue.number}` }) : tr("bond-board.create.story.from_issue")) : tr("bond-board.create.story.by_hand"))))
       .child(Textarea.new(this.story).flex_none().w_full().p(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12)));
-    return this.createBlock(1, tr("bond-board.create.what"), tr("bond-board.create.what.hint"), rows, e.issue);
+    return this.createBlock(1, tr("bond-board.create.what"), folder ? null : tr("bond-board.create.what.hint"), rows, e.issue);
   }
 
   createWhere() {
     const t = theme();
     const e = this.errors ?? {};
+    if (this.createKind === "folder") {
+      return this.createBlock(2, tr("bond-board.create.where"), tr("bond-board.dockerless.shortcut"), [
+        this.field(tr("bond-board.dockerless.path"), Input.new(this.fields.hostPath).h(30).px(9).rounded(UI.radius)
+          .border_1().border_color(e.hostPath ? t.blocked : t.input).bg(t.background).text_size(12.5), e.hostPath),
+        div().text_size(UI.text.small).font_family(UI.fontSans).text_color(t.muted).child(tr("bond-board.dockerless.warning")),
+      ], null);
+    }
     if (this.createKind === "pr") {
       const pr = this.pickedPr;
       if (!pr) {
@@ -2802,12 +2809,20 @@ export default class BondBoard extends View {
     if (selectedCooldown) {
       rows.push(div().text_size(11.5).text_color(t.waiting ?? t.blocked).child(`⚠ ${selectedCooldown.message}`));
     }
-    if (this.agent === "pi" && this.host && this.hostAvailable()) {
+    const folder = this.createKind === "folder";
+    if (this.agent === "pi" && (folder || (this.host && this.hostAvailable()))) {
       rows.push(div().id("ticket-host-model").text_size(UI.text.tiny).font_family(UI.fontSans).text_color(t.dim).child(tr("bond-board.create.host.model")));
     } else if (this.agent === "pi") {
       const models = Array.isArray(this.setup?.models) ? this.setup.models : [];
       rows.push(this.field(tr("bond-board.create.model"), models.length > 0 ? this.renderModelSelector(models)
         : Input.new(this.fields.model).h(30).px(9).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12.5), e.model));
+    }
+    const timeoutField = () => div().w(210).child(this.field(tr("bond-board.create.timeout"),
+      Input.new(this.fields.timeout).h(30).px(9).rounded(UI.radius).border_1()
+        .border_color(e.timeout ? t.blocked : t.input).bg(t.background).text_size(12.5), e.timeout));
+    if (folder) {
+      rows.push(this.supervisableRow(), timeoutField());
+      return this.createBlock(3, tr("bond-board.create.who"), tr("bond-board.dockerless.agent"), rows, e.agent);
     }
     const onHostSummary = this.host && this.hostAvailable();
     const summary = [...(onHostSummary ? [tr("bond-board.create.summary.host")] : []), this.bondify ? tr("bond-board.create.summary.bondify_yes") : tr("bond-board.create.summary.bondify_no"), this.supervisable ? tr("bond-board.create.summary.supervisable_yes") : tr("bond-board.create.summary.supervisable_no"), ...(onHostSummary ? [] : [this.docker ? tr("bond-board.create.summary.docker_yes") : tr("bond-board.create.summary.docker_no")]), ...(this.hostBrowser && !onHostSummary ? [tr("bond-board.create.summary.host_browser")] : []), timeoutLabel(String(this.fields.timeout.value() ?? "").trim() || 0)];
@@ -2827,7 +2842,7 @@ export default class BondBoard extends View {
           .child(tr("bond-board.create.host.not_applicable"))))
         .child(this.loopAvailable() ? this.loopRow(e.loop) : this.loopRowDisabled())
         .child(h_flex().gap(10).flex_wrap()
-          .child(div().w(135).child(this.field(tr("bond-board.create.timeout"), Input.new(this.fields.timeout).h(30).px(9).rounded(UI.radius).border_1().border_color(e.timeout ? t.blocked : t.input).bg(t.background).text_size(12.5), e.timeout)))
+          .child(timeoutField())
           .when(!onHost, (el) => el.child(div().w(210).child(this.field(tr("bond-board.create.memory"), Input.new(this.fields.memory).h(30).px(9).rounded(UI.radius).border_1().border_color(e.memory_gib ? t.blocked : t.input).bg(t.background).text_size(12.5), e.memory_gib))))
           .when(CONFIG.costs, (el) => el.child(div().w(110).child(this.field(tr("bond-board.create.budget"), Input.new(this.fields.budget).h(30).px(9).rounded(UI.radius).border_1().border_color(e.budget ? t.blocked : t.input).bg(t.background).text_size(12.5), e.budget)))))
         .when(this.mode !== "repo" || Boolean(this.createKind === "pr" && (this.pickedPr?.is_hub || this.pickedPrHub)), (el) => el.child(this.field(tr("bond-board.create.team_engine"), h_flex().gap(6).flex_wrap()
@@ -2837,8 +2852,22 @@ export default class BondBoard extends View {
     return this.createBlock(3, tr("bond-board.create.who"), null, rows, e.agent || (!this.optionsOpen ? e.timeout || e.memory_gib || e.budget || e.loop : null));
   }
 
+  folderSummary(path, agent, supervisable, timeout) {
+    const t = theme();
+    const supervision = tr(supervisable === false ? "bond-board.create.summary.supervisable_no" : "bond-board.create.summary.supervisable_yes");
+    const limit = this.errors?.timeout ? "—" : timeoutLabel(timeout);
+    return v_flex().id("create-summary").gap(4).px(14).py(9).rounded(UI.radius).bg(t.raised).border_1().border_color(t.border).text_size(12).min_w(0)
+      .child(h_flex().gap(8).items_center()
+        .child(div().flex_none().text_color(t.accent).font_semibold().child(tr("bond-board.dockerless.shortcut")))
+        .child(div().id("folder-path").flex_1().min_w(0).truncate().tooltip(path).child(path || "—")))
+      .child(div().text_color(t.muted).child([agent, supervision, limit].join(" · ")));
+  }
+
   createSummary() {
     const t = theme();
+    if (this.createKind === "folder") {
+      return this.folderSummary(this.fields.hostPath.value().trim(), this.agent, this.supervisable, this.fields.timeout.value());
+    }
     if (this.createKind === "pr") {
       const pr = this.pickedPr;
       if (!pr) {
@@ -2882,34 +2911,25 @@ export default class BondBoard extends View {
       .when(Boolean(id), (el) => el.child(div().flex_none().text_color(t.dim).child("·")).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(tr("bond-board.create.summary.ticket_branch", { branch: `feat/${id}` }))));
   }
 
-  renderDockerless(p) {
-    const t = theme();
-    const input = (state) => Input.new(state).h(30).px(9).rounded(UI.radius).border_1()
-      .border_color(t.input).bg(t.background).text_size(12.5);
-    return this.renderDialog(tr("bond-board.dockerless.title"), [
-      this.field(tr("bond-board.create.title"), input(this.fields.title)),
-      this.field(tr("bond-board.dockerless.path"), input(this.fields.hostPath)),
-      this.field(tr("bond-board.create.story"), Textarea.new(this.story).flex_none().w_full().p(8).rounded(UI.radius)
-        .border_1().border_color(t.input).bg(t.background).text_size(12)),
-      this.field(tr("bond-board.dockerless.agent"), h_flex().flex_wrap().gap(6)
-        .children(AGENTS.map((agent) => this.choice(`host-agent-${agent}`, agent, agent === this.agent, () => { this.agent = agent; })))),
-    ], [
-      this.button("dlg-back", tr("bond-board.dialog.back"), "plain", () => closeOverlay(p.overlay)),
-      this.button("dlg-create", this.busy ? tr("bond-board.create.creating") : tr("bond-board.create.submit"), "primary", (cx) => {
-        this.saveTicket({
-          title: this.fields.title.value().trim(),
-          host_path: this.fields.hostPath.value().trim(),
-          story: this.story.value(),
-          agent: this.agent,
-        }, cx);
-      }),
-    ]);
+  changeKind(kind, cx) {
+    if (this.busy || kind === this.createKind) return;
+    this.createKind = kind;
+    this.prResolveRequest = null;
+    this.prResolving = false;
+    this.prResolvingUrl = null;
+    this.errors = {};
+    this.error = null;
+    if (kind === "pr" && this.prResults === null && !this.prSearching) this.searchPrs(cx, "", "");
+    if (kind === "scratch") {
+      this.loadPool(cx);
+      if (!this.repoSuggest && !this.repoSuggestLoading) this.suggestRepos(cx, this.repoQuery.value().trim());
+    }
   }
 
   renderCreate(p) {
     const t = theme();
     this.applyKindDefaults();
-    const error = this.error || this.errors?.[this.firstCreateError()];
+    const error = this.error || (this.createKind !== "folder" && this.errors?.[this.firstCreateError()]);
     return v_flex().id("bond-dialog").track_focus(this.handle).on_key_down((ev, cx) => this.key(ev, cx))
       .size_full().min_h(0).bg(t.popover).rounded(UI.radiusLg).border_1().border_color(t.border).text_color(t.foreground).font_family("JetBrains Mono")
       .child(h_flex().h(46).flex_none().px(16).items_center().border_b_1().border_color(t.border)
@@ -2917,22 +2937,9 @@ export default class BondBoard extends View {
         .child(div().text_size(UI.text.small).text_color(t.dim).child("Esc")))
       .child(v_flex().id("create-body").flex_1().min_h(0).px(16).py(12).gap(10).overflow_y_scrollbar().track_scroll(this.createScroll)
         .child(h_flex().id("create-kind").gap(6).items_center()
-          .child(this.choice("kind-scratch", tr("bond-board.create.kind.scratch"), this.createKind === "scratch", () => {
-            this.createKind = "scratch";
-            this.prResolveRequest = null;
-            this.prResolving = false;
-            this.prResolvingUrl = null;
-            this.errors = {};
-            this.error = null;
-          }))
-          .child(this.choice("kind-pr", tr("bond-board.create.kind.pr"), this.createKind === "pr", (cx) => {
-            this.createKind = "pr";
-            this.errors = {};
-            this.error = null;
-            if (this.prResults === null && !this.prSearching) {
-              this.searchPrs(cx, "", "");
-            }
-          })))
+          .child(this.choice("kind-scratch", tr("bond-board.create.kind.scratch"), this.createKind === "scratch", (cx) => this.changeKind("scratch", cx)))
+          .child(this.choice("kind-pr", tr("bond-board.create.kind.pr"), this.createKind === "pr", (cx) => this.changeKind("pr", cx)))
+          .child(this.choice("kind-folder", tr("bond-board.dockerless.shortcut"), this.createKind === "folder", (cx) => this.changeKind("folder", cx))))
         .child(this.createWhat()).child(this.createWhere()).child(this.createWho())
         // Reveal the options at the end even when the whole block is taller than the viewport.
         .child(div().h(0)))
@@ -3060,7 +3067,6 @@ export default class BondBoard extends View {
     if (this.view === "card-menu") return this.renderCardMenu(p);
     if (this.view === "memory") return this.renderMemory(p);
     if (this.view === "create") return this.renderCreate(p);
-    if (this.view === "create-dockerless") return this.renderDockerless(p);
     if (this.view === "hub-new" || this.view === "catalog-new") return this.renderHubNew();
     if (this.view === "pick") return this.renderPick(p);
     if (this.view === "tunnels") {
@@ -3122,7 +3128,8 @@ export default class BondBoard extends View {
       ] : [];
       if (ticket.host_path) {
         return this.renderDialog(tr("bond-board.launch.title", { title: ticket.title ?? "" }), [
-          div().text_size(12.5).text_color(t.muted).child(tr("bond-board.dockerless.launch", { agent: ticket.agent, path: ticket.host_path })),
+          this.folderSummary(ticket.host_path, ticket.agent, ticket.supervisable, ticket.timeout_minutes),
+          div().text_size(12.5).text_color(t.muted).child(tr("bond-board.dockerless.warning")),
         ], [
           this.button("dlg-cancel", tr("bond-board.dialog.back"), "plain", () => closeOverlay(p.overlay)),
           this.button("dlg-launch", this.busy ? tr("bond-board.launch.launching") : tr("bond-board.menu.launch"), "primary", (cx) => this.launch(cx)),

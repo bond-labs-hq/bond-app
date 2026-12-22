@@ -574,15 +574,39 @@ export function validateNewTicket(form) {
   if (!title) errors.title = tr("create.error.title_empty");
   else if (title.length > 200) errors.title = tr("create.error.title_long");
 
+  const agent = String(f.agent || "pi");
+  if (!AGENTS.includes(agent)) errors.agent = tr("create.error.agent", { agent });
+
+  const body = { title, agent };
+  // «Supervisable» (plan 2026-12-18-port-supervisor P2): on unless unticked (the form's check
+  // goes marked by default); always sent explicitly, como docker (contrato: Ticket.supervisable
+  // default true). La acción autónoma del supervisor (vigilia) solo toca mecánicamente los
+  // supervisables; los demás, los informa/señala.
+  body.supervisable = f.supervisable !== false;
+
+  // Empty or 0: no timeout (the default, decision 2026-11-24); otherwise whole minutes.
+  const timeoutText = String(f.timeout ?? "").trim();
+  const timeout = timeoutText === "" ? 0 : Number(timeoutText);
+  if (!Number.isInteger(timeout) || timeout < 0 || timeout > 1440) errors.timeout = tr("create.error.timeout");
+  else body.timeout_minutes = timeout;
+
+  // A folder uses the existing checkout. Only shared fields and host_path can travel.
+  if (f.kind === "folder") {
+    const path = String(f.host_path ?? "").trim();
+    const absolute = path.startsWith("/") || /^[A-Za-z]:[\\/]/.test(path) || /^\\\\[^\\]+\\[^\\]+/.test(path);
+    if (!path) errors.hostPath = tr("dockerless.path_empty");
+    else if (!absolute || path.includes("\0")) errors.hostPath = tr("dockerless.path_absolute");
+    body.host_path = path;
+    body.story = String(f.story ?? "");
+    return { ok: Object.keys(errors).length === 0, errors, body };
+  }
+
   const sourcePrUrl = String(f.source_pr_url ?? "").trim();
   const fromPr = f.kind === "pr" || Boolean(sourcePrUrl);
 
   // El botón «Lista de repos» ya no se ofrece en el dialog (TICKET_MODES), pero el modo
   // sigue siendo válido: la funcionalidad de equipo por lista de repos se conserva.
   const mode = ["repo", "list", "hub"].includes(f.mode) ? f.mode : "repo";
-  const agent = String(f.agent || "pi");
-  if (!AGENTS.includes(agent)) errors.agent = tr("create.error.agent", { agent });
-
   const base = String(f.base ?? "").trim();
   if (!fromPr && base && !BRANCH.test(base)) errors.base = tr("create.error.branch");
 
@@ -590,7 +614,6 @@ export function validateNewTicket(form) {
   // default are its container's providers), so no model is sent.
   const model = agent === "pi" && f.model && f.host !== true ? String(f.model).trim() : null;
 
-  const body = { title, agent };
   body.bondify = f.bondify !== undefined ? Boolean(f.bondify) : true;
   // «Sin contenedor (en este equipo)»: the run happens on the host, with the person's own
   // HOME and logins. What only exists inside a container does not apply and is not sent.
@@ -598,11 +621,6 @@ export function validateNewTicket(form) {
   if (onHost) body.host = true;
   // «Docker en el run»: on unless unticked (decision 2026-11-25); always sent explicitly.
   body.docker = !onHost && f.docker !== false;
-  // «Supervisable» (plan 2026-12-18-port-supervisor P2): on unless unticked (the form's check
-  // goes marked by default); always sent explicitly, como docker (contrato: Ticket.supervisable
-  // default true). La acción autónoma del supervisor (vigilia) solo toca mecánicamente los
-  // supervisables; los demás, los informa/señala.
-  body.supervisable = f.supervisable !== false;
   // «Navegador del host»: only when ticked (the agents drive a Chrome of this machine).
   if (!onHost && f.host_browser === true) body.host_browser = true;
   // «Comprimir contexto (headroom)»: only when ticked (pi's own providers through headroom).
@@ -680,12 +698,6 @@ export function validateNewTicket(form) {
       body.memory_gib = gib;
     }
   }
-
-  // Empty or 0: no timeout (the default, decision 2026-11-24); otherwise whole minutes.
-  const timeoutText = String(f.timeout ?? "").trim();
-  const timeout = timeoutText === "" ? 0 : Number(timeoutText);
-  if (!Number.isInteger(timeout) || timeout < 0 || timeout > 1440) errors.timeout = tr("create.error.timeout");
-  else body.timeout_minutes = timeout;
 
   const description = String(f.description ?? "").trim();
   if (description) body.description = description;

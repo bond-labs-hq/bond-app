@@ -396,7 +396,7 @@ export default class BondTitlebar extends View {
     return v_flex_menu(t, this.handle, (e, cx) => { if (e.key === "escape") { close(); cx.stop_propagation(); } })
       .child(item("menu-dockerless", "icons/shell.svg", tr("bond-titlebar.menu.dockerless"), true, () => {
         close();
-        openOverlay({ mod: "bond-board", kind: "dialog", modal: true, width: 540, height: 390, props: { view: "create-dockerless" } });
+        openOverlay({ ...createOverlay(), props: { view: "create-dockerless" } });
       }))
       .child(item("menu-hubs", `${ICONS}/hubs.svg`, tr("bond-titlebar.menu.hub"), true, () => { close(); openOverlay(hubNewOverlay()); }))
       .child(item("menu-catalogs", `${ICONS}/catalogs.svg`, tr("bond-titlebar.menu.catalog"), true, () => { close(); openOverlay(catalogNewOverlay()); }))
