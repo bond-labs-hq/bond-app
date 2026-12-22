@@ -17,6 +17,18 @@ describe('local runs (Dockerless in a host folder)', () => {
     assert.strictEqual(isLocalRun({}), false);
   });
 
+  it('opens a delegate beside Gru when another space is active, then focuses the existing tab', () => {
+    const focus = (panes: object[]) => model.localAgentFocusSteps('t57', 't44', ['t44', 't48', 't57'], panes);
+    const keep = ['terminal.keep', { terminal: 't57', place: 'tab' }];
+    const supervisor = { terminal: 't55' };
+    const gru = { terminal: 't44' };
+    const sibling = { terminal: 't48' };
+    assert.deepStrictEqual(focus([supervisor, sibling, gru]), [['pane.focus', { terminal: 't44' }], keep]);
+    assert.deepStrictEqual(focus([supervisor, sibling]), [['pane.focus', { terminal: 't48' }], keep]);
+    assert.deepStrictEqual(focus([gru, { terminal: 't57' }]), [['pane.focus', { terminal: 't57' }]]);
+    assert.deepStrictEqual(focus([supervisor]), [], 'let the reconciler find or create the ticket space');
+  });
+
   const mine = { id: 's1', name: 'Mi trabajo', machine: null, active: true, tabs: [{ id: 'a', name: 'zsh' }] };
   const remote = { id: 'r1', name: 'Prueba', machine: 'bond-run-x', tabs: [{ id: 'r', name: 'gru' }] };
 

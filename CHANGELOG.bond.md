@@ -3,11 +3,13 @@
 ## [1.5.0] - 2026-12-22
 
 ### New
-- **Start on the ticket board.** Open a ticket to inspect its team, then switch to a map of dependencies across tickets and repositories. Long columns have pages and search covers them all.
+- **Start on the ticket board.** Open a ticket to inspect its team, then switch to a map of dependencies across tickets and repositories. Import dependencies from Kanvas after previewing the changes. Long columns have pages and search covers them all (#32).
 - **Supervised loops are the default.** Choose local agents and models in Settings → Loop. Review each phase, its commit and its checks before accepting the result. Free mode remains available.
 - **Run loops without Docker.** Choose a local folder or managed clone on Linux or macOS. Pair this version with bond-orchestrator 0.9.0 for the new loop and map controls.
 
 ### Fixed
+- On macOS, long terminal sessions stay responsive while you type and scroll. Terminal programs redraw sooner after wheel and drag input (#28, thanks to Ogulcan Celik and hieu).
+- Opening a Dockerless delegate brings you to its ticket alongside Gru, including when you were looking at Supervisor (#29).
 - Return from Supervisor to the right ticket and terminal. Keyboard focus stays inside dialogs, even with UI zoom (#31).
 - Create local tickets with Pi, edit longer stories and cancel theme previews without losing your previous appearance (#31).
 

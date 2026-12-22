@@ -547,6 +547,20 @@ export function isLocalRun(run) {
 }
 
 /**
+ * A local terminal may have no pane yet. Focus an existing tab of this run
+ * before keeping the new one. keep is asynchronous and focuses its own tab.
+ * Fall back to the space reconciler if the whole run is still off screen.
+ */
+export function localAgentFocusSteps(addr, leader, agentAddrs, paneList) {
+  const shown = new Set(paneList.map((p) => p?.terminal).filter(Boolean));
+  const focus = (terminal) => ["pane.focus", { terminal }];
+  if (shown.has(addr)) return [focus(addr)];
+  const anchor = [leader, ...agentAddrs].find((t) => shown.has(t));
+  if (!anchor) return [];
+  return [focus(anchor), ["terminal.keep", { terminal: addr, place: "tab" }]];
+}
+
+/**
  * The space of a local run: the space of this computer showing one of its agents
  * (`showsAgent`), else the one made for it (named as the run, holding only the INIT_TAB
  * shell), else null.
