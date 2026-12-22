@@ -10,7 +10,7 @@
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex, v_flex, Input, InputState } from "gpui-base";
 import { run, theme, themes, layout, window as win, shared, setShared, openOverlay, closeOverlay, props, appHome, readTextFile, writeTextFile, settings, notify, focused, t as tr } from "herdr";
-import { logo, UI, stateColor, isDark, settingsOverlay, createOverlay, hubNewOverlay, catalogNewOverlay, markColor } from "./brand.js";
+import { logo, UI, stateColor, isDark, settingsOverlay, createOverlay, hubNewOverlay, catalogNewOverlay, markColor, focusable } from "./brand.js";
 import { VERSION } from "./version.js";
 
 const ICONS = "mods/bond-titlebar";
@@ -227,7 +227,7 @@ export default class BondTitlebar extends View {
     // The «⋯» menu opens this mod again as a popup (props.view = "menu").
     this.view = props()?.view ?? "bar";
     this.handle = cx.focus_handle();
-    if (this.view === "menu") return;
+    if (this.view === "menu" || this.view === "columns") return;
     if (this.view === "themes") {
       this.initThemes(cx);
       return;
@@ -270,30 +270,31 @@ export default class BondTitlebar extends View {
   }
 
   /** Settings opens the Ajustes dialog (a modal, not a block of the layout any more). */
-  settingsButton() {
+  settingsButton(compact) {
     const t = theme();
     return own(
-      h_flex().id("bt-settings").flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
+      focusable(h_flex().id("bt-settings"), t).flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
         .text_size(UI.text.small).font_family(UI.fontSans).font_medium()
         .bg(t.raised).text_color(t.muted).border_1().border_color(t.border)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .on_click(() => openOverlay(settingsOverlay()))
         .child(svg(`${ICONS}/settings.svg`).size(13))
-        .child(tr("bond-titlebar.settings")),
+        .tooltip(tr("bond-titlebar.settings"))
+        .when(!compact, (el) => el.child(tr("bond-titlebar.settings"))),
     );
   }
 
   /** El botón «Agentes» lleva el lateral al panel de Agentes (el stack «agents-body» alternaba
    *  con el Supervisor) y, si el lateral está oculto, lo muestra. Se ilumina solo cuando el
    *  lateral se ve Y el panel activo es el de Agentes. */
-  agentsButton() {
+  agentsButton(compact) {
     const t = theme();
     const l = layout();
     const node = findNode(l, "agents");
     const stack = findNode(l, "agents-body");
     const shown = Boolean(node) && !node.hidden && (!stack || stack.active === "agents-panel");
     return own(
-      h_flex().id("bt-agents").flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
+      focusable(h_flex().id("bt-agents"), t).flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
         .text_size(UI.text.small).font_family(UI.fontSans).font_medium()
         .bg(shown ? t.selected : t.raised)
         .text_color(shown ? t.foreground : t.muted)
@@ -309,7 +310,7 @@ export default class BondTitlebar extends View {
           } catch {}
         })
         .child(svg(`${ICONS}/agents.svg`).size(13))
-        .child(tr("bond-titlebar.agents")),
+        .when(!compact, (el) => el.child(tr("bond-titlebar.agents"))),
     );
   }
 
@@ -362,7 +363,7 @@ export default class BondTitlebar extends View {
     const pending = Number(raw ?? 0);
     const hasPending = !unknown && Number.isFinite(pending) && pending > 0;
     return own(
-      h_flex().id("bt-supervisor").flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
+      focusable(h_flex().id("bt-supervisor"), t).flex_none().h(26).px(8).gap(5).rounded(UI.radius).items_center().cursor_pointer()
         .bg(t.raised).text_color(hasPending ? t.foreground : t.muted).border_1().border_color(hasPending ? t.accent : t.border)
         .hover((s) => s.bg(t.hover).text_color(t.foreground))
         .tooltip(unknown
@@ -376,7 +377,7 @@ export default class BondTitlebar extends View {
         .child(tr("bond-titlebar.supervisor"))
         .when(unknown || hasPending, (el) => el.child(div().id("bt-supervisor-badge").flex_none().min_w(16).h(16).px(4).items_center().justify_center().rounded(8)
           .bg(unknown ? t.muted : t.blocked).text_color(t.chrome).text_size(9.5).font_semibold()
-          .child(unknown ? "?" : String(pending)))),
+          .child(unknown ? "?" : pending > 99 ? "99+" : String(pending)))),
     );
   }
 
@@ -389,7 +390,7 @@ export default class BondTitlebar extends View {
     const head = (text) => div().px(10).pt(8).pb(3).text_size(UI.text.tiny).font_semibold().text_color(t.dim).child(text);
     const item = (id, icon, label, enabled, action, hint) => h_flex().id(id).w_full().h(30).px(10).gap(10).items_center().rounded(UI.radius)
       .text_size(UI.text.small).text_color(enabled ? t.foreground : t.dim)
-      .when(enabled, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }))
+      .when(enabled, (el) => focusable(el, t).cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => { cx.stop_propagation(); action(cx); }))
       .child(svg(icon).size(15).flex_none().text_color(enabled ? t.muted : t.dim))
       .child(div().flex_1().min_w(0).truncate().child(label))
       .when(Boolean(hint), (el) => el.child(div().flex_none().px(6).rounded(UI.radius).bg(t.raised).text_size(UI.text.tiny).text_color(t.dim).child(hint)));
@@ -491,7 +492,7 @@ export default class BondTitlebar extends View {
         on: th.picked === slug, pick: (cx) => this.pickTheme(slug, cx),
       })),
     ].filter((c) => th.filter === "all" || c.both || (th.filter === "light") === c.light);
-    const card = (c) => v_flex().id(`theme-${c.id}`).w(168).gap(6).p(6).rounded(UI.radius).border_1()
+    const card = (c) => focusable(v_flex().id(`theme-${c.id}`), t).w(168).gap(6).p(6).rounded(UI.radius).border_1()
       .border_color(c.on ? t.accent : t.border).bg(t.surface).cursor_pointer().hover((st) => st.border_color(t.accent))
       .on_click((_e, cx) => c.pick(cx))
       .child(v_flex().h(60).p(8).gap(6).rounded(UI.radius).bg(c.preview?.background ?? t.raised)
@@ -502,18 +503,18 @@ export default class BondTitlebar extends View {
         .child(div().flex_1().min_w(0).text_size(UI.text.small).font_semibold().text_color(t.foreground).truncate().child(c.label))
         .child(div().flex_none().text_size(UI.text.tiny).text_color(t.dim).child(c.both ? tr("bond-titlebar.themes.both") : c.light ? tr("bond-titlebar.themes.light") : tr("bond-titlebar.themes.dark")))
         .when(c.on, (el) => el.child(div().flex_none().text_size(UI.text.tiny).text_color(t.accent).child("✓"))));
-    const seg = (id, label, value) => h_flex().id(id).flex_1().h(26).items_center().justify_center().rounded(UI.radius)
+    const seg = (id, label, value) => focusable(h_flex().id(id), t).flex_1().h(26).items_center().justify_center().rounded(UI.radius)
       .text_size(UI.text.small).font_semibold().cursor_pointer()
       .bg(mode === value ? t.selected : t.raised).text_color(mode === value ? t.foreground : t.dim)
       .border_1().border_color(mode === value ? t.accent : t.raised)
       .hover((st) => st.text_color(t.foreground))
       .on_click((_e, cx) => { th.mode = value; setAppearance(cx, value); cx.notify(); })
       .child(label);
-    const chip = (id, label, value) => h_flex().id(id).h(24).px(10).items_center().rounded(UI.radius).border_1()
+    const chip = (id, label, value) => focusable(h_flex().id(id), t).h(24).px(10).items_center().rounded(UI.radius).border_1()
       .border_color(th.filter === value ? t.accent : t.input).bg(th.filter === value ? t.selected : t.surface).text_size(UI.text.small)
       .text_color(th.filter === value ? t.foreground : t.muted).cursor_pointer().hover((st) => st.bg(t.hover))
       .on_click((_e, cx) => { th.filter = value; cx.notify(); }).child(label);
-    const button = (id, text, primary, action) => h_flex().id(id).h(28).px(14).items_center().rounded(UI.radius)
+    const button = (id, text, primary, action) => focusable(h_flex().id(id), t).h(28).px(14).items_center().rounded(UI.radius)
       .text_size(UI.text.small).font_semibold().border_1()
       .border_color(primary ? t.solid : t.border).bg(primary ? t.solid : t.surface).text_color(primary ? t.solid_foreground : t.foreground)
       .cursor_pointer().hover((st) => st.opacity(0.85)).on_click((_e, cx) => action(cx)).child(text);
@@ -555,6 +556,10 @@ export default class BondTitlebar extends View {
     const wordH = LOGO_H * 0.8;
 
     const origin = shared("bond.supervisor.return");
+    const popup = this.view === "columns";
+    const room = (this.barWidth ?? Infinity) - (mac ? 70 : w.buttons ? 110 : 0);
+    const compact = room < 850;
+    const tiny = room < 660;
     const stats = shared("bond.board_stats") ?? null;
     // Sin una carga exitosa no hay estadísticas: «—», nunca ceros que parecen reales
     // (decisión 2026-11-19).
@@ -566,18 +571,23 @@ export default class BondTitlebar extends View {
     // One chip per state with its name (no bare dots): a click filters the board to that
     // column (shared FILTER_KEY.column), a second click clears it. Error only when it has some.
     const filter = shared(FILTER_KEY) ?? {};
+    const states = COUNT_CHIPS.filter((id) => id !== "error" || counts.error > 0 || filter.column === id);
+    // Keep room for a pending badge, window controls and translated state names.
+    const expanded = room >= 1260 + (states.length - 4) * 114 + (COSTS ? 160 : 0)
+      + states.reduce((sum, id) => sum + Math.max(0, String(counts[id]).length - 1) * 8, 0);
     const countsBlock = hasStats
-      ? h_flex().gap(2).items_center()
-          .children(COUNT_CHIPS.filter((id) => id !== "error" || counts.error > 0).map((id) => {
+      ? (popup ? v_flex().gap(3) : h_flex().gap(2).items_center())
+          .children(states.map((id) => {
             const n = Number(counts[id] ?? 0);
             const on = filter.column === id;
             const color = stateColor(t, id);
-            return own(h_flex().id(`count-${id}`).h(20).px(6).gap(4).items_center().rounded(UI.radius).cursor_pointer()
+            return own(focusable(h_flex().id(`count-${id}`), t).h(popup ? 28 : 20).px(6).gap(4).items_center().rounded(UI.radius).cursor_pointer()
               .bg(on ? t.selected : t.raised).border_1().border_color(on ? color : t.raised)
               .hover((s) => s.bg(t.hover))
               .tooltip(on ? tr("bond-titlebar.filter.clear") : tr(`bond-titlebar.only.${id}`))
               .on_click((_e, cx) => {
                 setShared(FILTER_KEY, { ...(shared(FILTER_KEY) ?? {}), column: on ? null : id });
+                if (popup) closeOverlay(props().overlay);
                 cx.notify();
               })
               .child(div().size(6).rounded(3).flex_none().bg(n > 0 ? color : t.dim))
@@ -585,27 +595,44 @@ export default class BondTitlebar extends View {
           }))
       : div().px(2).text_color(t.dim).child("—");
 
-    return h_flex().id("bond-titlebar").size_full().items_center().bg(t.chrome).px(10).gap(8)
+    if (popup) {
+      return v_flex().id("column-filters").track_focus(this.handle).size_full().p(6).gap(4)
+        .on_key_down((e, cx) => { if (e.key === "escape") { closeOverlay(props().overlay); cx.stop_propagation(); } })
+        .bg(t.popover).text_color(t.foreground).text_size(12).font_family(UI.fontSans)
+        .child(countsBlock);
+    }
+    const searchWidth = expanded ? (room < 1400 ? 110 : 180) : tiny ? 78 : compact ? 112 : 180;
+    return h_flex().id("bond-titlebar").size_full().items_center().bg(t.chrome).px(tiny ? 4 : 10).gap(tiny ? 4 : 8)
+      .on_size_change(({ width }, cx) => { this.barWidth = width; cx.notify(); })
       .border_b(1).border_color(t.border).font_family("JetBrains Mono")
       .when(mac, (el) => el.pl(80))
       // Left: Brand Logo + version chip
-      .child(
+      .when(!tiny, (bar) => bar.child(
         h_flex().id("bond-logo").flex_none().items_center().gap(7).opacity(w.active ? 1 : 0.7)
           .child(image(l.isotype).w(LOGO_H * l.isotypeRatio).h(LOGO_H).flex_none())
-          .child(image(l.wordmark).w(wordH * l.wordmarkRatio).h(wordH).flex_none())
+          .when(!compact, (el) => el.child(image(l.wordmark).w(wordH * l.wordmarkRatio).h(wordH).flex_none())
           .child(div().px(5).py(1).rounded(UI.radius).bg(t.raised).border_1().border_color(t.border)
-            .text_size(UI.text.tiny).font_family("JetBrains Mono").font_medium().text_color(t.accent).child(`v${VERSION}`))
-      )
+            .text_size(UI.text.tiny).font_family("JetBrains Mono").font_medium().text_color(t.accent).child(`v${VERSION}`)))
+      ))
       .child(div().flex_1())
       // The board handles both return buttons, even if the sidebar is hidden.
       .child(origin ? own(
-        h_flex().id("bt-supervisor-back").flex_none().h(26).px(10).rounded(UI.radius).items_center()
+        focusable(h_flex().id("bt-supervisor-back"), t).flex_none().h(26).px(10).rounded(UI.radius).items_center()
           .font_family(UI.fontSans).text_size(12).font_semibold().cursor_pointer()
           .bg(t.selected).text_color(t.foreground).border_1().border_color(t.accent)
           .hover((s) => s.bg(t.hover))
           .tooltip(tr("bond-supervisor.sidebar.back.tooltip"))
           .on_click(() => setShared("bond.supervisor.back", origin.at))
           .child(tr(origin.run ? "bond-supervisor.sidebar.back_ticket" : "bond-supervisor.sidebar.back_board"))
+      ) : !expanded ? own(
+        focusable(h_flex().id("bt-columns"), t).flex_none().h(26).px(8).gap(5).items_center().rounded(UI.radius)
+          .bg(filter.column ? t.selected : t.raised).border_1().border_color(filter.column ? t.accent : t.border)
+          .font_family(UI.fontSans).text_size(UI.text.small).text_color(t.foreground)
+          .cursor_pointer().hover((s) => s.bg(t.hover)).tooltip(tr("bond-titlebar.columns.tip"))
+          .on_click(() => hasStats && openOverlay({ mod: "bond-titlebar", kind: "popup", width: 204, height: states.length * 31 + 12, props: { view: "columns" } }))
+          .child(tr("bond-titlebar.columns"))
+          .when(hasStats && !compact, (el) => el.child(div().text_color(t.muted).child(tr("bond-titlebar.tickets", { count: totalTickets }))))
+          .child(hasStats ? "▾" : "—")
       ) :
         h_flex().id("bond-metrics-banner").flex_none().items_center().gap(8).px(10).h(28).rounded(UI.radius).bg(t.raised).border_1().border_color(t.border)
           .font_family("JetBrains Mono").text_size(UI.text.small)
@@ -640,7 +667,7 @@ export default class BondTitlebar extends View {
           .child(
             own(
               div().child(
-                Input.new(this.search).w(180).h(26).px(8).rounded(UI.radius).border_1().border_color(t.border)
+                Input.new(this.search).w(searchWidth).h(26).px(8).rounded(UI.radius).border_1().border_color(t.border)
                   .bg(t.raised).text_size(UI.text.small).font_family("JetBrains Mono")
               )
             )
@@ -648,7 +675,7 @@ export default class BondTitlebar extends View {
           // + Nuevo Ticket (blue/sky primary button)
           .child(
             own(
-              h_flex().id("btn-new-ticket").h(26).px(10).items_center().gap(4).rounded(UI.radius).border_1()
+              focusable(h_flex().id("btn-new-ticket"), t).h(26).px(10).items_center().gap(4).rounded(UI.radius).border_1()
                 .border_color(t.solid).bg(t.solid).text_color(t.solid_foreground)
                 .text_size(UI.text.small).font_family(UI.fontSans).font_semibold()
                 .cursor_pointer().hover((s) => s.opacity(0.85))
@@ -661,7 +688,7 @@ export default class BondTitlebar extends View {
           // The «⋯» menu (was the sun): new hub, new catalog, mode and theme.
           .child(
             own(
-              div().id("btn-menu").size(26).rounded(UI.radius).bg(t.raised).border_1().border_color(t.border)
+              focusable(div().id("btn-menu"), t).size(26).rounded(UI.radius).bg(t.raised).border_1().border_color(t.border)
                 .flex().items_center().justify_center().cursor_pointer()
                 .hover((s) => s.bg(t.hover))
                 .tooltip(tr("bond-titlebar.menu.tooltip"))
@@ -670,9 +697,9 @@ export default class BondTitlebar extends View {
             )
           )
           // Settings button
-          .child(this.settingsButton())
+          .child(this.settingsButton(compact))
           // Agentes button: el lateral vuelve al panel de Agentes (rediseño del supervisor).
-          .child(this.agentsButton())
+          .child(this.agentsButton(compact))
           // Supervisor (plan 2026-12-18-port-supervisor P3): revela la consola central, lleva
           // el lateral al supervisor y pide la sesión bajo demanda (bond-supervisor la coloca
           // en cuanto quede lista; «← Volver» devuelve la disposición previa).

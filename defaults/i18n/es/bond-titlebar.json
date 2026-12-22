@@ -1,4 +1,6 @@
 {
+  "columns": "Columnas",
+  "columns.tip": "Filtrar el tablero por estado",
   "count.ready_one": "{count} listo",
   "count.ready_other": "{count} listos",
   "count.running_one": "{count} en curso",

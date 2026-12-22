@@ -30,6 +30,14 @@ single-repo ticket whose run clones the repo into
 `~/.bond-app/runs/<run>` and runs the agent there, as the person and with
 their logins, with no container. It delivers like any run (`bond-app pr`).
 
+On a narrow board, **Columns** in the title bar holds the state filters.
+Select a state there or click its column heading to expand it. Scroll the
+cards under the fixed heading and choose **Show all columns** to return.
+In a narrow ticket session, **Shell** moves into **⋯**. Tab and Shift+Tab
+move between controls. Enter or Space activates a focused button.
+Long result lists in ticket, hub and catalog forms have page controls
+above the results, including **Last** to jump to the end.
+
 ## Two programs
 
 - **`bond-app`**, the window: spaces, tabs, layouts, panels.

@@ -116,8 +116,8 @@ describe('bond-titlebar: the «Supervisor» button and the pending badge (source
     assert.match(src, /\["layout\.show", \{ id: "console" \}\]/, 'the central console is revealed');
     assert.match(src, /\["layout\.resize", \{ id: "board", px: 38 \}\]/, 'the board shrinks as in the session mode');
     assert.match(src, /setShared\("bond\.supervisor\.open", Date\.now\(\)\)/, 'bond-supervisor is asked with a timestamp (double click dedupes by value)');
-    assert.ok(src.includes('this.agentsButton()'), 'the Agentes button stays');
-    assert.ok(src.indexOf('this.agentsButton()') < src.indexOf('.child(this.supervisorButton())'), 'Supervisor renders right after Agentes');
+    assert.ok(src.includes('this.agentsButton(compact)'), 'the Agentes button stays');
+    assert.ok(src.indexOf('this.agentsButton(compact)') < src.indexOf('.child(this.supervisorButton())'), 'Supervisor renders right after Agentes');
     assert.ok(fs.existsSync(path.join(modsDir, 'bond-titlebar', 'supervisor.svg')), 'the mod ships its own icon');
   });
 
@@ -126,7 +126,7 @@ describe('bond-titlebar: the «Supervisor» button and the pending badge (source
     assert.match(src, /const unknown = raw === "\?"/, 'the "?" the supervisor mod puts on a failed GET is recognized');
     assert.match(src, /const hasPending = !unknown && Number\.isFinite\(pending\) && pending > 0/);
     assert.match(src, /id\("bt-supervisor-badge"\)/);
-    assert.match(src, /\.child\(unknown \? "\?" : String\(pending\)\)/, 'the badge shows ? when unknown, the count otherwise');
+    assert.match(src, /\.child\(unknown \? "\?" : pending > 99 \? "99\+" : String\(pending\)\)/, 'the badge shows ? when unknown, 99+ for large queues and the count otherwise');
     // The three tooltips come from the catalogs (plain, unknown, {count} plural).
     assert.match(src, /tr\("bond-titlebar\.supervisor\.tooltip_unknown"\)/);
     assert.match(src, /tr\("bond-titlebar\.supervisor\.pending", \{ count: pending \}\)/);

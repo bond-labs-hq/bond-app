@@ -10,7 +10,7 @@ import { View, div } from "gpui-kit";
 import { h_flex } from "gpui-base";
 import { theme, updates, openOverlay, run, exec, checking, t } from "herdr";
 import { api, health, updateCommand } from "./api.js";
-import { UI, settingsOverlay, stateColor } from "./brand.js";
+import { UI, settingsOverlay, stateColor, focusable } from "./brand.js";
 import { statusSummary, updateNotice, compareVersions, MIN_HERDR_APP, MIN_HC, POLL_MS } from "./model.js";
 
 /** A text of this mod (defaults/i18n/<language>/bond-status.json). */
@@ -78,11 +78,15 @@ export default class BondStatus extends View {
 
   item(id, dot, text, color, onClick) {
     const t = theme();
-    return h_flex().id(id).flex_none().gap(6).items_center().px(6).h(20).rounded(UI.radius)
+    const narrow = this.width < 1050;
+    const label = id === "st-bond-update" ? tr("update.short")
+      : narrow && id === "st-github" ? "GitHub" : narrow && id === "st-azure" ? "Azure"
+      : narrow && id === "st-jira" ? "Jira" : text;
+    return h_flex().id(id).min_w(0).max_w(id.endsWith("update") ? 320 : 190).tooltip(text).gap(4).items_center().px(4).h(20).rounded(UI.radius)
       .font_family("JetBrains Mono")
-      .when(Boolean(onClick), (el) => el.cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => onClick()))
+      .when(Boolean(onClick), (el) => focusable(el, t).cursor_pointer().hover((s) => s.bg(t.hover)).on_click(() => onClick()))
       .when(Boolean(dot), (el) => el.child(div().size(6).rounded(3).flex_none().bg(dot)))
-      .child(div().text_color(color ?? t.muted).child(text));
+      .child(div().min_w(0).truncate().text_color(color ?? t.muted).child(label));
   }
 
   render() {
@@ -95,7 +99,11 @@ export default class BondStatus extends View {
       const ok = have && compareVersions(have, min) >= 0;
       return this.item(`st-${name}`, null, ok ? `${name} ${have}` : tr("version.below_min", { name, version: have ?? "?", min }), ok ? t.dim : t.blocked);
     };
+    const compact = this.width < (upd || s.versions.appNewer ? 1280 : 930);
+    const versions = `bond-app ${s.versions.app ?? "?"} · hc ${s.versions.core ?? "?"}`;
+    const below = compareVersions(s.versions.app, MIN_HERDR_APP) < 0 || compareVersions(s.versions.core, MIN_HC) < 0;
     return h_flex().id("bond-status").size_full().px(8).gap(4).items_center().bg(t.chrome)
+      .on_size_change(({ width }, cx) => { this.width = width; cx.notify(); })
       .border_t(1).border_color(t.border).text_size(UI.text.small).font_family("JetBrains Mono").text_color(t.muted)
       .child(this.item("st-api", tone[s.api.tone], s.api.text, null, () => this.openSettings("orchestrator")))
       .child(this.item("st-github", tone[s.github.tone], s.github.text, null, () => this.openSettings("github")))
@@ -107,7 +115,8 @@ export default class BondStatus extends View {
       .when(Boolean(s.versions.appNewer), (el) => el.child(this.item("st-app-update", t.accent,
         tr(s.versions.appRestart ? "app.restart" : "app.installed", { version: s.versions.appNewer }),
         t.accent, s.versions.appRestart ? () => run("app.update") : null)))
-      .child(version("bond-app", s.versions.app, MIN_HERDR_APP))
-      .child(version("hc", s.versions.core, MIN_HC));
+      .when(compact, (el) => el.child(div().id("st-versions").flex_none().tooltip(versions).text_color(below ? t.blocked : t.dim).child(below ? "⚠" : "ⓘ")))
+      .when(!compact, (el) => el.child(version("bond-app", s.versions.app, MIN_HERDR_APP))
+        .child(version("hc", s.versions.core, MIN_HC)));
   }
 }

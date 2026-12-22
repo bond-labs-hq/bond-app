@@ -1,4 +1,12 @@
 {
+  "results.range": "{first}–{last} of {count}",
+  "results.prev": "Previous",
+  "results.next": "Next",
+  "results.last": "Last",
+  "results.first": "First",
+  "filter.empty": "No tickets match your filters.",
+  "filter.reset": "Clear filters",
+  "column.expand": "Expand column",
   "action.approve": "Approve…",
   "action.launch": "Launch…",
   "action.nudge": "Unblock…",

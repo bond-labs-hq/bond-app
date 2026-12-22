@@ -31,7 +31,7 @@ import {
   setTranslator, tildePath, LOCAL_SPACES_KEY, readLocalSpaces, rememberLocalSpace, localRunSpacePlan,
   gotoResolution, restoreSteps,
 } from "./model.js";
-import { stateColor, UI, settingsOverlay, createOverlay, markColor } from "./brand.js";
+import { stateColor, UI, settingsOverlay, createOverlay, markColor, focusable } from "./brand.js";
 import { hubNewMethods } from "./hub-new.js";
 
 // The model's texts (column names, errors, the hub plan…) in Bond's language.
@@ -510,8 +510,6 @@ export default class BondBoard extends View {
         closeOverlay(p.overlay);
       } catch (e) {
         this.error = String(e?.message ?? e);
-        // Also as a toast: the dialog may be gone by the time the start fails.
-        notify({ title: tr("bond-board.toast.launch_failed"), body: this.error, level: "error" });
         setShared(REFRESH_KEY, Date.now());
         this.busy = false;
         cx.notify();
@@ -1349,7 +1347,7 @@ export default class BondBoard extends View {
     const t = theme();
     const primary = kind === "primary";
     const danger = kind === "danger";
-    return h_flex().id(id).h(compact ? 22 : UI.button).px(compact ? 6 : 10).items_center().rounded(UI.radius).border_1()
+    return focusable(h_flex().id(id), t).h(compact ? 22 : UI.button).px(compact ? 6 : 10).items_center().rounded(UI.radius).border_1()
       .border_color(primary ? t.solid : danger ? t.blocked : t.border)
       .bg(primary ? t.solid : t.raised)
       .text_color(primary ? t.solid_foreground : danger ? t.blocked : t.foreground)
@@ -1379,19 +1377,19 @@ export default class BondBoard extends View {
     const body = v_flex().flex_1().min_w(0).p(8).gap(5)
       // 1. State, issue and, on hover, the state's main action; «⋯» always.
       .child(h_flex().items_center().gap(4).min_w(0)
-        .child(mono(div().flex_none().px(6).py(1).rounded(UI.radius).bg(t.raised).border_1().border_color(color)
+        .child(mono(div().min_w(0).truncate().px(6).py(1).rounded(UI.radius).bg(t.raised).border_1().border_color(color)
           .text_size(UI.text.tiny).font_semibold().text_color(color)).child(spanishStateLabel(card.column, card.status)))
         // Without a container (a host folder or a clone per run): said at a glance, like the state.
         .when(Boolean(card.host), (el) => el.child(this.dockerlessChip(card, t)))
-        .when(Boolean(chip), (el) => el.child(mono(div().id(`card-issue-${card.id}`).flex_none().px(5).py(1).rounded(UI.radius)
+        .when(Boolean(chip), (el) => el.child(mono(div().id(`card-issue-${card.id}`).min_w(0).truncate().px(5).py(1).rounded(UI.radius)
           .bg(t.raised).border_1().border_color(t.border).text_size(UI.text.tiny).text_color(markColor(t, chip.host)).cursor_pointer()
           .hover((s) => s.bg(t.hover)).tooltip(tr("bond-board.card.open_issue", { url: chip.url }))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
           .on_click((_e, cx) => { cx.stop_propagation(); exec("xdg-open", [chip.url]).catch(() => {}); }))
           .child(chip.label)))
         .child(div().flex_1())
-        .when(hovered && Boolean(action), (el) => el.child(this.button(`card-act-${card.id}`, action[1], "primary", () => action[2](), true)))
-        .child(mono(div().id(`card-menu-btn-${card.id}`).flex_none().px(4).rounded(UI.radius)
+        .when(hovered && Boolean(action) && !card.host && !chip, (el) => el.child(this.button(`card-act-${card.id}`, action[1], "primary", () => action[2](), true)))
+        .child(mono(focusable(div().id(`card-menu-btn-${card.id}`), t).tooltip(tr("bond-board.session.more")).flex_none().px(4).rounded(UI.radius)
           .text_size(UI.text.small).text_color(t.muted).cursor_pointer()
           .hover((s) => s.bg(t.hover).text_color(t.foreground))
           .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -1412,10 +1410,10 @@ export default class BondBoard extends View {
             .child(tildePath(card.hostPath, home()))))
         .when(!card.hub && !card.hostPath && Boolean(card.repo), (el) => el
           .child(div().flex_none().text_size(UI.text.tiny).text_color(markColor(t, azure ? "azure" : "github")).child(azure ? "AZ" : "GH"))
-          .child(div().flex_none().max_w(160).truncate().text_color(t.muted).child(String(card.repo))))
+          .child(div().min_w(0).max_w(120).truncate().tooltip(String(card.repo)).text_color(t.muted).child(String(card.repo))))
         .when(Boolean(card.branch), (el) => el
           .child(div().flex_none().text_color(t.dim).child("·"))
-          .child(div().flex_1().min_w(0).truncate().text_color(t.dim).child(String(card.branch)))))
+          .child(div().flex_1().min_w(0).truncate().tooltip(String(card.branch)).text_color(t.dim).child(String(card.branch)))))
       // 4. Who and how long.
       .child(mono(h_flex().gap(6).items_center().text_size(UI.text.small).text_color(t.dim))
         .child(div().flex_1().min_w(0).truncate().child(`${card.agent || tr("bond-board.card.agent")} · ${card.agentState || tr("bond-board.card.agent_ready")}`))
@@ -1496,18 +1494,23 @@ export default class BondBoard extends View {
    *  under its header (the full hint only in «Listos» while the board has no ticket). With a
    *  column chosen in the title bar's counters it is the only one, its cards in a grid, and its
    *  header offers going back to every column. */
-  column(col, only = null) {
+  column(col, only = null, width = UI.columnWidth) {
     const t = theme();
     const color = stateColor(t, col.id);
     const count = col.cards.length;
     const alone = only === col.id;
     const colBorder = t.border;
-    const header = h_flex().items_center().justify_between().gap(6).p(4).border_b(1).border_color(colBorder)
-      .child(h_flex().items_center().gap(6).min_w(0)
+    const gridWidth = Math.max(1, width - 18); // column padding and borders
+    const tiles = Math.max(1, Math.floor((gridWidth + 8) / 300));
+    const tileWidth = Math.floor((gridWidth - (tiles - 1) * 8) / tiles);
+    const header = h_flex().flex_none().items_center().justify_between().gap(6).p(4).border_b(1).border_color(colBorder)
+      .child(h_flex().id(`col-heading-${col.id}`).items_center().gap(6).min_w(0)
+        .when(!alone, (el) => focusable(el, t).cursor_pointer().tooltip(tr("bond-board.column.expand"))
+          .on_click((_e, cx) => { setShared(FILTER_KEY, { ...(shared(FILTER_KEY) ?? {}), column: col.id }); cx.notify(); }))
         .child(div().size(8).rounded(4).flex_none().bg(count > 0 ? color : t.dim))
         .child(div().truncate().text_size(UI.text.small).font_bold().font_family(UI.fontSans).text_color(count > 0 ? color : t.muted).child(col.label.toUpperCase())))
       .child(h_flex().items_center().gap(6).flex_none()
-        .when(alone, (el) => el.child(div().id("col-show-all").px(6).py(1).rounded(UI.radius).cursor_pointer()
+        .when(alone, (el) => el.child(focusable(div().id("col-show-all"), t).px(6).py(1).rounded(UI.radius).cursor_pointer()
           .text_size(UI.text.tiny).text_color(t.muted).hover((st) => st.bg(t.hover).text_color(t.foreground))
           .on_click((_e, cx) => { setShared(FILTER_KEY, { ...(shared(FILTER_KEY) ?? {}), column: null }); cx.notify(); })
           .child(tr("bond-board.column.show_all"))))
@@ -1516,14 +1519,14 @@ export default class BondBoard extends View {
     const empty = count === 0 && (col.id !== "ready" || this.boardHasCards)
       ? div().w_full().py(14).text_center().text_size(UI.text.small).font_family(UI.fontSans).text_color(t.dim).child(tr(EMPTY_LINE[col.id] ?? "bond-board.column.empty.other"))
       : this.emptyColumnPlaceholder(col.id);
-    return v_flex().id(`col-${col.id}`).flex_1().min_w(0).h_full().gap(6).p(8).bg(t.chrome).rounded(UI.radiusLg)
+    return v_flex().id(`col-${col.id}`).flex_none().w(width).h_full().gap(6).p(8).bg(t.chrome).rounded(UI.radiusLg)
       .border_1().border_color(colBorder)
-      .overflow_y_scrollbar()
       .child(header)
+      .child(v_flex().id(`col-cards-${col.id}`).flex_1().min_h(0).gap(6).overflow_y_scrollbar()
       .when(count === 0, (el) => el.child(empty))
-      .when(alone && count > 0, (el) => el.child(h_flex().w_full().flex_wrap().gap(8).items_start()
-        .children(col.cards.map((c) => div().w(UI.columnWidth + 70).flex_none().child(this.card(c))))))
-      .when(!alone, (el) => el.children(col.cards.map((c) => this.card(c))));
+      .when(alone && count > 0, (el) => el.child(h_flex().flex_none().w_full().flex_wrap().gap(8).items_start()
+        .children(col.cards.map((c) => div().w(tileWidth).max_w_full().flex_none().child(this.card(c))))))
+      .when(!alone, (el) => el.children(col.cards.map((c) => this.card(c)))));
   }
 
   /** The main action of a card's state, shown as the one primary button of the session
@@ -1551,12 +1554,13 @@ export default class BondBoard extends View {
   renderSessionBar(card) {
     const t = theme();
     const colColor = stateColor(t, card.column);
+    const room = this.sessionWidth ?? Infinity;
     const primary = this.primaryAction(card);
     const repo = card.hub
       ? String(card.hub.label || card.hub.url || "hub").replace(/^hub\s+/i, "")
       : String(card.hostPath || card.repo || "");
     const tip = [String(card.title || card.id), repo && tr("bond-board.session.tip.repo", { repo }), card.branch && tr("bond-board.session.tip.branch", { branch: card.branch })].filter(Boolean).join("\n");
-    const iconBtn = (id, label, tooltip, action) => div().id(id).flex_none().size(26).rounded(UI.radius)
+    const iconBtn = (id, label, tooltip, action) => focusable(div().id(id), t).flex_none().size(26).rounded(UI.radius)
       .flex().items_center().justify_center().text_size(UI.text.body).text_color(t.muted).cursor_pointer()
       .hover((st) => st.bg(t.hover).text_color(t.foreground)).tooltip(tooltip)
       .on_mouse_down("left", (_e, cx) => cx.stop_propagation())
@@ -1564,6 +1568,7 @@ export default class BondBoard extends View {
       .child(label);
     return h_flex()
       .id("bond-session-bar")
+      .on_size_change(({ width }, cx) => { this.sessionWidth = width; cx.notify(); })
       .size_full()
       .min_w(0)
       .px(8)
@@ -1583,18 +1588,18 @@ export default class BondBoard extends View {
         .child(div().id(`session-title-${card.id}`).flex_1().min_w(0).truncate().tooltip(tip)
           .font_semibold().text_size(UI.text.body).font_family(UI.fontSans).text_color(t.foreground)
           .child(String(card.title || card.id)))
-        .when(Boolean(card.branch), (el) => el.child(h_flex().flex_none().max_w(180).items_center().gap(4).text_color(t.dim)
+        .when(room >= 720 && Boolean(card.branch), (el) => el.child(h_flex().flex_none().max_w(180).items_center().gap(4).text_color(t.dim)
           .child(svg("mods/bond-board/branch.svg").size(12).flex_none())
           .child(div().min_w(0).truncate().font_family("JetBrains Mono").text_size(UI.text.tiny).child(String(card.branch).replace(/^feat\//, "")))))
       )
       // Actions: Shell, VS Code, the state's main action, «⋯»
       .child(h_flex().flex_none().items_center().gap(6)
-        .when(Boolean(card.canShell), (el) => el.child(this.button(`session-shell-${card.id}`, "Shell", "plain", (cx) => this.openContainerShell(card, cx), true)))
-        .when(Boolean(card.canShell) && !card.host, (el) => el.child(this.button(`session-vscode-${card.id}`, "VS Code", "plain", () => this.openVsCode(card), true)))
+        .when(room >= 530 && Boolean(card.canShell), (el) => el.child(this.button(`session-shell-${card.id}`, "Shell", "plain", (cx) => this.openContainerShell(card, cx), true)))
+        .when(room >= 530 && Boolean(card.canShell) && !card.host, (el) => el.child(this.button(`session-vscode-${card.id}`, "VS Code", "plain", () => this.openVsCode(card), true)))
         .when(Boolean(primary), (el) => el.child(this.button(`session-${primary[0]}-${card.id}`, primary[1], "primary", () => primary[2](), true)))
         .child(iconBtn(`session-more-${card.id}`, "⋯", tr("bond-board.session.more"), () => openOverlay({
           mod: "bond-board", kind: "popup", width: 220,
-          props: { view: "card-menu", cardId: card.id, card, session: true },
+          props: { view: "card-menu", cardId: card.id, card, session: true, showShell: room < 530 },
         }))));
   }
 
@@ -1628,7 +1633,7 @@ export default class BondBoard extends View {
             .child(tr("bond-board.api_down.body", { url: apiUrl() })))
           .child(div().text_size(UI.text.tiny).text_color(t.dim).child(tr("bond-board.api_down.retrying")))
           .child(this.button("btn-api-retry", tr("bond-board.api_down.retry"), "primary", (cx) => this.refresh(cx)))
-          .child(div().pt(6).text_size(UI.text.tiny).text_center().text_color(t.dim).child(String(this.apiError ?? "")))
+          .child(div().id("api-detail").max_w_full().truncate().tooltip(String(this.apiError ?? "")).pt(6).text_size(UI.text.tiny).text_center().text_color(t.dim).child(String(this.apiError ?? "")))
       );
   }
 
@@ -1665,13 +1670,22 @@ export default class BondBoard extends View {
       setShared("bond.board_stats", null);
     }
 
+    // The supervisor uses the board's 38 px slot as a console heading. A
+    // clipped kanban here would still put its off-screen buttons in Tab order.
+    if (shared(RETURN_KEY)) {
+      const selected = cards.find((card) => card.id === this.selectedCardId);
+      return h_flex().id("supervisor-context").size_full().min_w(0).px(12).gap(8).items_center().bg(t.chrome)
+        .child(div().flex_none().font_semibold().text_color(t.foreground).child(tr("bond-titlebar.supervisor")))
+        .when(Boolean(selected), (el) => el.child(div().id("supervisor-origin").min_w(0).truncate()
+          .tooltip(String(selected.title || selected.id)).text_color(t.muted).child(String(selected.title || selected.id))));
+    }
+
     if (this.boardMode === "session" && this.selectedCardId) {
       const activeCard = cards.find((c) => c.id === this.selectedCardId);
       if (activeCard) {
         return this.renderSessionBar(activeCard);
       }
-      // While visiting the supervisor let the return action report a lost origin.
-      if (!shared(RETURN_KEY)) this.backToKanban();
+      this.backToKanban();
     }
 
     const filter = shared(FILTER_KEY) ?? {};
@@ -1691,17 +1705,31 @@ export default class BondBoard extends View {
     // A column chosen in the title bar's counters is shown alone; «Con error» goes away
     // while it has nothing.
     const only = COLUMNS.some((c) => c.id === filter.column) ? filter.column : null;
-    this.boardHasCards = shown.length > 0;
+    this.boardHasCards = cards.length > 0 || Boolean(searchVal || filter.repo || filter.agent);
     const columns = groupByColumn(shown)
       .filter((col) => (only ? col.id === only : (col.id !== "error" || col.cards.length > 0)));
 
+    // A horizontal scroll container measures children at their intrinsic width.
+    // Allocate each lane explicitly so long titles never push its header off screen.
+    const available = this.columnsWidth ?? UI.columnWidth * columns.length;
+    const laneWidth = Math.max(194, Math.floor((available - 8 * (columns.length - 1)) / columns.length));
     return v_flex().id("bond-board").size_full().p(10).gap(8).bg(t.canvas).text_color(t.foreground)
       // La API cae tras haber cargado: se conserva el último kanban; el aviso no lleva el crudo.
       .when(Boolean(this.apiError), (el) => el.child(div().px(10).py(6).rounded(UI.radius).bg(t.raised).border_1().border_color(t.blocked)
         .text_size(UI.text.small).font_family("JetBrains Mono").text_color(t.blocked)
         .child(tr("bond-board.api_stale", { url: apiUrl() }))))
-      .child(h_flex().id("bond-columns").w_full().min_w(0).flex_1().min_h(0).gap(8).items_stretch()
-        .children(columns.map((col) => this.column(col, only))));
+      .when(!shown.length && Boolean(searchVal || filter.repo || filter.agent), (el) => el.child(
+        h_flex().flex_none().gap(8).items_center()
+          .child(div().flex_1().min_w(0).text_size(UI.text.small).child(tr("bond-board.filter.empty")))
+          .child(this.button("clear-filters", tr("bond-board.filter.reset"), "plain", (cx) => {
+            this.search.set_value("");
+            setShared("bond.search", "");
+            setShared(FILTER_KEY, { text: "" });
+            cx.notify();
+          }))))
+      .child(h_flex().id("bond-columns").overflow_x_scrollbar().w_full().min_w(0).flex_1().min_h(0).gap(8).items_stretch()
+        .on_size_change(({ width }, cx) => { this.columnsWidth = width; cx.notify(); })
+        .children(columns.map((col) => this.column(col, only, laneWidth))));
   }
 
   // A dialog fits its content up to most of the window; past that its body scrolls and the
@@ -1710,11 +1738,11 @@ export default class BondBoard extends View {
     const t = theme();
     return v_flex().id("bond-dialog").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
       .size_full().min_h(0).p(18).gap(10).bg(t.popover).rounded(UI.radiusLg).border_1().border_color(t.border).text_color(t.foreground).font_family("JetBrains Mono")
-      .child(h_flex().flex_none().items_center().child(div().flex_1().text_size(UI.text.title + 2).font_semibold().child(title))
+      .child(h_flex().flex_none().items_center().child(div().id("dialog-title").flex_1().min_w(0).truncate().tooltip(title).text_size(UI.text.title + 2).font_semibold().child(title))
         .child(div().text_size(UI.text.small).text_color(t.dim).child("Esc")))
       .child(v_flex().id("bond-dialog-body").flex_1().min_h(0).gap(10).pr(4).overflow_y_scrollbar().children(body))
-      .when(Boolean(this.error), (el) => el.child(div().flex_none().text_size(UI.text.small).text_color(t.blocked).child(this.error)))
-      .child(h_flex().flex_none().pt(8).gap(8).justify_end().children(actions));
+      .when(Boolean(this.error), (el) => el.child(div().id("action-error").flex_none().truncate().tooltip(this.error).text_size(UI.text.small).text_color(t.blocked).child(this.error)))
+      .child(h_flex().flex_none().pt(8).gap(8).flex_wrap().justify_end().children(actions));
   }
 
   // One labelled field of the new-ticket form, with its error under it.
@@ -1729,7 +1757,7 @@ export default class BondBoard extends View {
   // A choice among a few (mode, agent): the chosen one in the accent's tint.
   choice(id, label, on, action) {
     const t = theme();
-    return h_flex().id(id).flex_none().h(24).px(9).items_center().rounded(UI.radius).border_1()
+    return focusable(h_flex().id(id), t).flex_none().h(24).px(9).items_center().rounded(UI.radius).border_1()
       .border_color(on ? t.accent : t.input).bg(on ? t.selected : t.surface)
       .text_size(12).text_color(on ? t.foreground : t.muted).cursor_pointer()
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { action(cx); cx.notify(); })
@@ -1922,8 +1950,7 @@ export default class BondBoard extends View {
   supervisableRow() {
     const t = theme();
     return v_flex().gap(2)
-      .child(h_flex()
-        .id("ticket-supervisable")
+      .child(focusable(h_flex().id("ticket-supervisable"), t)
         .gap(7).items_center().px(2).py(3).cursor_pointer()
         .text_color(t.foreground).font_family(UI.fontSans).text_size(UI.text.small)
         .on_click((_e, cx) => {
@@ -2402,6 +2429,7 @@ export default class BondBoard extends View {
         this.prSearchErrors = res?.errors ?? {};
       } catch (e) {
         if (this.prSearchFor !== key) return;
+        this.prResults = [];
         this.prSearchErrors = { api: String(e?.message ?? e) };
       }
       this.prSearching = false;
@@ -2489,6 +2517,40 @@ export default class BondBoard extends View {
     });
   }
 
+  // The dialog already owns vertical scrolling. Page its pickers so a wheel
+  // over a row cannot skip past the remaining results to the next section.
+  resultRows(id, query, items, renderRow) {
+    const size = 5;
+    this.pages ??= {};
+    const previous = this.pages[id];
+    const last = Math.max(0, Math.ceil(items.length / size) - 1);
+    const page = previous && previous.query === query ? Math.min(last, previous.page) : 0;
+    const start = page * size;
+    const rows = items.slice(start, start + size).map(renderRow);
+    if (!last) return rows;
+    const t = theme();
+    const go = (key, label, target) => {
+      if (target < 0 || target > last || target === page) {
+        return div().px(7).text_size(UI.text.tiny).text_color(t.dim).child(label);
+      }
+      return this.button(`${id}-${key}`, label, "plain", (cx) => {
+        this.pages[id] = { query, page: target };
+        cx.notify();
+      }, true);
+    };
+    return [
+      h_flex().id(`${id}-pages`).items_center().flex_wrap().gap(4)
+        .child(go("first", tr("bond-board.results.first"), 0))
+        .child(go("prev", tr("bond-board.results.prev"), page - 1))
+        .child(div().px(4).text_size(UI.text.small).text_color(t.muted).child(tr("bond-board.results.range", {
+          first: start + 1, last: start + rows.length, count: items.length,
+        })))
+        .child(go("next", tr("bond-board.results.next"), page + 1))
+        .child(go("last", tr("bond-board.results.last"), last)),
+      ...rows,
+    ];
+  }
+
   createPrRow(pr, picked = false) {
     const t = theme();
     const disabledReason = this.prDisabled?.[pr.url]
@@ -2500,14 +2562,14 @@ export default class BondBoard extends View {
       .h(30).px(8).gap(8).items_center().rounded(UI.radius).min_w(0)
       .bg(picked ? t.selected : t.background).border_1().border_color(picked ? t.accent : t.background);
     if (!disabled && !picked) {
-      row = row.cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.resolvePr(pr.url, cx));
+      row = focusable(row, t).cursor_pointer().hover((s) => s.bg(t.hover)).on_click((_e, cx) => this.resolvePr(pr.url, cx));
     }
-    return row
+    return row.flex_none().tooltip([pr.title || pr.head, pr.repo_label, pr.url].filter(Boolean).join(" · "))
       .child(this.hostBadge(pr.host))
-      .child(div().w(48).flex_none().text_size(12).font_semibold().text_color(disabled ? t.dim : t.accent).child(label))
+      .child(div().w(48).flex_none().truncate().text_size(12).font_semibold().text_color(disabled ? t.dim : t.accent).child(label))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_family(UI.fontSans)
         .text_color(disabled ? t.dim : t.foreground).child(String(pr.title || pr.head || pr.url || "")))
-      .when(Boolean(pr.repo_label), (el) => el.child(div().flex_none().text_size(UI.text.small).text_color(t.dim).child(String(pr.repo_label))))
+      .when(Boolean(pr.repo_label), (el) => el.child(div().max_w(160).truncate().text_size(UI.text.small).text_color(t.dim).child(String(pr.repo_label))))
       .when(Boolean(pr.is_hub), (el) => el.child(div().flex_none().px(6).h(18).rounded(4).flex().items_center().border_1().border_color(t.accent)
         .text_size(10).text_color(t.accent).child("hub")))
       .when(Boolean(pr.draft) && !disabled, (el) => el.child(div().flex_none().px(6).h(18).rounded(4).flex().items_center().border_1().border_color(t.border)
@@ -2530,13 +2592,13 @@ export default class BondBoard extends View {
     const t = theme();
     const label = it.key ?? (it.number ? `#${it.number}` : "URL");
     const where = it.key ? (it.project ?? "") : (it.owner && it.repo ? `${it.owner}/${it.repo}` : "");
-    return h_flex().id(it.key ? `iss-row-${it.key}` : `iss-row-${it.owner}-${it.repo}-${it.number}`)
-      .h(30).px(8).gap(10).items_center().rounded(UI.radius).cursor_pointer().min_w(0)
+    return focusable(h_flex().id(it.key ? `iss-row-${it.key}` : `iss-row-${it.owner}-${it.repo}-${it.number}`), t)
+      .flex_none().tooltip([label, it.title || it.summary, where, it.url].filter(Boolean).join(" · ")).h(30).px(8).gap(10).items_center().rounded(UI.radius).cursor_pointer().min_w(0)
       .bg(picked ? t.selected : t.background).border_1().border_color(picked ? t.accent : t.background)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.pickIssue(it, cx); cx.notify(); })
-      .child(div().w(it.key ? 72 : 50).flex_none().text_size(12).font_semibold().text_color(t.accent).child(label))
+      .child(div().w(it.key ? 72 : 50).flex_none().truncate().text_size(12).font_semibold().text_color(t.accent).child(label))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).font_family(UI.fontSans).child(String(it.title ?? it.summary ?? it.url ?? "")))
-      .when(Boolean(where), (el) => el.child(div().flex_none().text_size(UI.text.small).text_color(t.dim).child(where)))
+      .when(Boolean(where), (el) => el.child(div().max_w(160).truncate().text_size(UI.text.small).text_color(t.dim).child(where)))
       .when(Boolean(it.status), (el) => el.child(div().flex_none().px(6).h(18).rounded(4).flex().items_center().border_1().border_color(t.border)
         .text_size(10).text_color(t.muted).child(String(it.status))))
       .when(Boolean(it.ready), (el) => el.child(div().flex_none().text_size(UI.text.tiny).text_color(t.accent).child("ready")));
@@ -2545,7 +2607,7 @@ export default class BondBoard extends View {
   /** One repo of the «Dónde» list: ★ toggles the favorite, the row picks it. */
   createRepoRow(r, picked = false) {
     const t = theme();
-    return h_flex().id(`repo-row-${slug(r.url)}`).h(30).px(8).gap(10).items_center().rounded(UI.radius).cursor_pointer().min_w(0)
+    return focusable(h_flex().id(`repo-row-${slug(r.url)}`), t).tooltip(r.url).flex_none().h(30).px(8).gap(10).items_center().rounded(UI.radius).cursor_pointer().min_w(0)
       .bg(picked ? t.selected : t.background).border_1().border_color(picked ? t.accent : t.background)
       .hover((s) => s.bg(t.hover)).on_click((_e, cx) => { this.selectRepo(r); this.checkDevcontainer(cx); cx.notify(); })
       .child(div().id(`repo-fav-${slug(r.url)}`).w(16).flex_none().text_size(13).cursor_pointer()
@@ -2554,7 +2616,7 @@ export default class BondBoard extends View {
         .child(r.favorite ? "★" : r.recent ? "↺" : "☆"))
       .child(this.hostBadge(r.host))
       .child(div().flex_1().min_w(0).truncate().text_size(12.5).child(String(r.label ?? r.url)))
-      .when(Boolean(r.base), (el) => el.child(div().flex_none().text_size(UI.text.small).text_color(t.dim).child(r.base)));
+      .when(Boolean(r.base), (el) => el.child(div().max_w(160).truncate().text_size(UI.text.small).text_color(t.dim).child(r.base)));
   }
 
   createWhat() {
@@ -2591,16 +2653,18 @@ export default class BondBoard extends View {
           .child(h_flex().gap(4).child(hostChip("todas", tr("bond-board.create.pr.all"))).child(hostChip("github", "GitHub")).child(hostChip("azure", "Azure")))
           .child(div().w(1).h(16).bg(t.border))
           .child(h_flex().gap(4).child(mineChip("todas", tr("bond-board.create.pr.all"))).child(mineChip("assigned", tr("bond-board.create.assigned_to_me"))).child(mineChip("author", tr("bond-board.create.pr.mine")))));
-        rows.push(v_flex().id("pr-list").max_h(150).overflow_y_scrollbar().gap(1)
+        rows.push(v_flex().id("pr-list").flex_none().gap(1)
           .when(loading, (el) => el.child(div().px(6).py(3).text_size(UI.text.small).text_color(t.dim).child(this.prResolving ? tr("bond-board.create.pr.resolving_url") : tr("bond-board.create.pr.searching"))))
           .when(Boolean(this.prResolveError), (el) => el.child(div().px(6).py(3).text_size(UI.text.small).text_color(t.blocked).child(this.prResolveError)))
-          .children(errList.map((err) => h_flex().gap(8).items_center().px(6).py(2)
+          .when(!loading && !looksUrl && errList.some((err) => !err.notConfigured), (el) =>
+            el.child(this.button("pr-retry", tr("bond-board.api_down.retry"), "plain", refilter)))
+          .children(errList.map((err) => h_flex().flex_none().gap(8).items_center().px(6).py(2)
             .child(div().flex_1().text_size(UI.text.small).text_color(t.blocked).child(err.text))
             .when(err.notConfigured && (err.host === "github" || err.host === "azure"), (el) =>
               el.child(this.button(`pr-open-settings-${err.host}`, tr("bond-board.create.open_settings"), "plain", () => openOverlay(settingsOverlay({ section: err.host })))))))
           .when(!loading && !this.prResolveError && errList.length === 0 && list.length === 0, (el) => el.child(div().px(6).py(3).text_size(UI.text.small).text_color(t.dim)
             .child(tr("bond-board.create.pr.none"))))
-          .children(list.slice(0, 40).map((pr) => this.createPrRow(pr))));
+          .children(this.resultRows("pr-list", this.prSearchFor, list, (pr) => this.createPrRow(pr))));
       }
       rows.unshift(h_flex().gap(10).items_start()
         .child(v_flex().flex_1().gap(3).child(div().text_size(UI.text.small).font_medium().text_color(t.muted).child(tr("bond-board.create.title")))
@@ -2651,14 +2715,16 @@ export default class BondBoard extends View {
             .child(this.button("iss-jira-go", this.jiraSearching ? tr("bond-board.create.searching") : tr("bond-board.create.search"), "plain", (cx) => this.searchJiraOn(cx))))
           .when(Boolean(repoKey), (el) => el.child(this.button("iss-repo-go", tr("bond-board.create.repo_issues", { repo: repoKey }), "plain", (cx) => this.pickRepo(repoKey, cx))))
           .when(looksUrl, (el) => el.child(this.button("iss-use-url", tr("bond-board.create.use_url"), "plain", () => { this.fields.issue.set_value(q); this.useIssueUrl(); this.choosing = false; }))));
-        rows.push(v_flex().id("iss-list").max_h(150).overflow_y_scrollbar().gap(1)
+        rows.push(v_flex().id("iss-list").flex_none().gap(1)
           .when(loading, (el) => el.child(div().px(6).py(3).text_size(UI.text.small).text_color(t.dim).child(jira ? tr("bond-board.create.searching_jira") : tr("bond-board.create.searching_github"))))
           .when(Boolean(this.reposError || this.issuesError), (el) => el.child(h_flex().gap(8).items_center()
             .child(div().flex_1().text_size(UI.text.small).text_color(t.blocked).child(String(this.reposError || this.issuesError)))
             .child(this.button("iss-open-settings", tr("bond-board.create.open_settings"), "plain", () => openOverlay(settingsOverlay({ section: jira ? "jira" : "github" }))))))
-          .when(!loading && !this.reposError && list.length === 0, (el) => el.child(div().px(6).py(3).text_size(UI.text.small).text_color(t.dim)
+          .when(!loading && this.reposError && !this.assignedPool, (el) =>
+            el.child(this.button("iss-retry", tr("bond-board.api_down.retry"), "plain", (cx) => this.loadPool(cx))))
+          .when(!loading && !this.reposError && !this.issuesError && list.length === 0, (el) => el.child(div().px(6).py(3).text_size(UI.text.small).text_color(t.dim)
             .child(jira ? (this.jiraMine ? tr("bond-board.create.issues.none_jira_mine") : tr("bond-board.create.issues.none_jira")) : tr("bond-board.create.issues.none_github"))))
-          .children(list.slice(0, 40).map((it) => this.createIssueRow(it))));
+          .children(this.resultRows("iss-list", JSON.stringify([this.source, this.jiraMine, q]), list, (it) => this.createIssueRow(it))));
       }
     }
     rows.unshift(h_flex().gap(10).items_start()
@@ -2771,13 +2837,13 @@ export default class BondBoard extends View {
           .child(div().flex_1().child(Input.new(this.repoQuery).h(28).px(8).rounded(UI.radius).border_1().border_color(t.input).bg(t.background).text_size(12)))
           .child(h_flex().gap(4).children(filters.map(([id, label]) => this.choice(`rf-${id}`, label, this.repoFilter === id, () => { this.repoFilter = id; })))));
         const errs = Object.entries(this.repoSuggestErrors ?? {}).map(([k, v]) => `${k === "azure" ? "Azure" : k === "github" ? "GitHub" : "API"}: ${v}`);
-        rows.push(v_flex().id("repo-list").max_h(160).overflow_y_scrollbar().gap(1)
+        rows.push(v_flex().id("repo-list").flex_none().gap(1)
           .when(pasted, (el) => el.child(this.createRepoRow({ url: q, label: q, host: /github\.com/.test(q) ? "github" : "azure" })))
           .when(this.repoSuggestLoading && !(this.repoSuggest ?? []).length, (el) => el.child(div().px(6).py(3).text_size(UI.text.small).text_color(t.dim).child(tr("bond-board.create.repos.searching"))))
           .when(errs.length > 0, (el) => el.child(div().px(6).py(2).text_size(UI.text.small).text_color(t.blocked).child(errs.join(" · "))))
           .when(!this.repoSuggestLoading && list.length === 0 && !pasted, (el) => el.child(div().px(6).py(3).text_size(UI.text.small).text_color(t.dim)
             .child(q ? tr("bond-board.create.repos.no_match") : tr("bond-board.create.repos.none_yet"))))
-          .children(list.slice(0, 40).map((r) => this.createRepoRow(r))));
+          .children(this.resultRows("repo-list", JSON.stringify([this.mode, this.repoFilter, q]), list, (r) => this.createRepoRow(r))));
         if (this.mode === "list") rows.push(div().text_size(UI.text.small).text_color(t.dim).child(tr("bond-board.create.repos.list_note")));
       }
     }
@@ -2887,10 +2953,10 @@ export default class BondBoard extends View {
           ? `${pr.repo_label || pr.repo_url} · hub ${hubName}`
           : (pr.repo_label || pr.repo_url);
       return h_flex().id("create-summary").gap(8).items_center().px(14).py(9).rounded(UI.radius).bg(t.raised).border_1().border_color(t.border).text_size(12).min_w(0)
-        .child(div().flex_none().text_color(t.accent).font_semibold().child(prLabel))
+        .child(div().id("pr-summary").max_w(240).truncate().tooltip(prLabel).text_color(t.accent).font_semibold().child(prLabel))
         .child(div().flex_none().text_color(t.dim).child("·"))
         .child(this.hostBadge(pr.host))
-        .child(div().flex_1().min_w(0).truncate().child(where))
+        .child(div().id("pr-destination").flex_1().min_w(0).truncate().tooltip(where).child(where))
         .when(isHub, (el) => el.child(div().flex_none().text_color(t.accent).child("hub")))
         .child(div().flex_none().text_color(t.dim).child("·"))
         .child(div().flex_none().child(this.agent));
@@ -2905,7 +2971,7 @@ export default class BondBoard extends View {
       .child(div().flex_none().text_color(t.accent).font_semibold().child(what))
       .child(div().flex_none().text_color(t.dim).child("→"))
       .when(this.mode !== "list" && Boolean(this.repoSel), (el) => el.child(this.hostBadge(this.repoSel.host)))
-      .child(div().flex_none().child(where))
+      .child(div().id("create-destination").flex_1().min_w(0).truncate().tooltip(where).child(where))
       .child(div().flex_none().text_color(t.dim).child("·"))
       .child(div().flex_none().child(this.agent))
       .when(Boolean(id), (el) => el.child(div().flex_none().text_color(t.dim).child("·")).child(div().flex_1().min_w(0).truncate().text_color(t.muted).child(tr("bond-board.create.summary.ticket_branch", { branch: `feat/${id}` }))));
@@ -2945,7 +3011,7 @@ export default class BondBoard extends View {
         .child(div().h(0)))
       .child(v_flex().flex_none().gap(8).px(16).py(12).border_t_1().border_color(t.border)
         .child(this.createSummary())
-        .when(Boolean(error), (el) => el.child(div().text_size(UI.text.small).text_color(t.blocked).child(error)))
+        .when(Boolean(error), (el) => el.child(div().id("create-error").truncate().tooltip(error).text_size(UI.text.small).text_color(t.blocked).child(error)))
         .child(h_flex().gap(8).items_center()
           .child(div().flex_1().text_size(UI.text.small).text_color(t.dim).child(tr("bond-board.create.footer")))
           .child(this.button("dlg-back", tr("bond-board.dialog.back"), "plain", () => closeOverlay(p.overlay)))
@@ -2976,9 +3042,7 @@ export default class BondBoard extends View {
     const inSession = Boolean(p.session);
     const shown = inSession ? this.primaryAction(card)?.[0] ?? null : null;
     const item = (id, label, icon, danger, action, keep = false) =>
-      h_flex()
-        .id(id)
-        .h(28)
+      focusable(h_flex().id(id), t).flex_none().h(28)
         .px(10)
         .gap(8)
         .items_center()
@@ -2998,6 +3062,7 @@ export default class BondBoard extends View {
 
     return v_flex()
       .id("bond-card-menu")
+      .overflow_y_scrollbar()
       .track_focus(this.handle)
       .on_key_down((ev, cx) => this.key(ev, cx))
       .w_full()
@@ -3011,7 +3076,7 @@ export default class BondBoard extends View {
       .when(Boolean(card.canOpen) && !inSession, (el) =>
         el.child(item(`menu-open-${card.id}`, tr("bond-board.menu.open"), "→", false, (cx) => this.selectCard(card, cx)))
       )
-      .when(Boolean(card.canShell) && !inSession, (el) =>
+      .when(Boolean(card.canShell) && (!inSession || p.showShell), (el) =>
         el.child(item(`menu-shell-${card.id}`, tr("bond-board.menu.shell"), "", false, (cx) => this.openContainerShell(card, cx)))
       )
       .when(Boolean(card.canShell) && !card.host, (el) =>

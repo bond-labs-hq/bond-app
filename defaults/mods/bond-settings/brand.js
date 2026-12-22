@@ -132,3 +132,9 @@ export function markColor(t, key) {
   const hex = MARK_HEX[key];
   return hex ? hex[isDark(t) ? 1 : 0] : t.accent;
 }
+
+/** GPUI delivers Enter and Space to on_click on key-up. Registering a key-down
+ * handler as well would run the action twice, including destructive actions. */
+export function focusable(el, t) {
+  return el.tab_index(0).focus((st) => st.border_2().border_color(t.ring));
+}

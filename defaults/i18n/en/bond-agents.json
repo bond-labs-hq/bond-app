@@ -1,4 +1,5 @@
 {
+  "panel.hide": "Hide agents panel",
   "panel.title": "AGENTS",
   "panel.active_one": "{count} active",
   "panel.active_other": "{count} active",

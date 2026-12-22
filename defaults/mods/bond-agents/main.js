@@ -5,7 +5,7 @@ import { View, div, svg, image } from "gpui-kit";
 import { v_flex, h_flex, TextareaState, Textarea, InputState, Input, ScrollHandle } from "gpui-base";
 import { theme, run, shared, setShared, panes, spaces, terminals, props, openOverlay, closeOverlay, notify, t as tr } from "herdr";
 import { api } from "./api.js";
-import { UI, stateColor } from "./brand.js";
+import { UI, stateColor, focusable } from "./brand.js";
 import { RELAUNCH_REASONS, relaunchPath, relaunchBody, relaunchNameOf, closedNotShown, closedAttentionName, stuckAgentOf, resumePath, loopStripOf, LOOP_ACTIONS, loopActionPath, loopStartBody, loopMessageBody, loopText, LOOP_TEXT_MAX, analysisWarnings, preparingNotice, cooldownNotice, POLL_MS, SELECTED_RUN_KEY, SELECTED_TICKET_KEY, REFRESH_KEY, LIVE_STATES, buildAgentsSections, isAgentTerminal, runAgentAddrs, HIDDEN_KEY, INIT_TAB, INIT_ARGV, agentIcon, isLeaderRow, rowName, rowRole, rowStats, attentionOf, machineOf, runMachine, readHidden, pruneHidden, planTabs, planPanels, panelBuildSteps, initTabToClose, runSpaceOf, strayInitSpaces, isLocalRun, localRunSpaceArgs, localInitTabToClose, LOCAL_SPACES_KEY, readLocalSpaces, rememberLocalSpace, localRunSpacePlan } from "./model.js";
 
 // Per-run view mode, shared: { runId: true } for PANELES (E2: one tab of the run's space
@@ -784,7 +784,7 @@ export default class BondAgents extends View {
       .text_size(12).text_color(enabled ? (on ? t.foreground : t.muted) : t.dim)
       .when(!enabled, (el) => el.opacity(0.5))
       .when(Boolean(tip), (el) => el.tooltip(tip))
-      .when(enabled, (el) => el.cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => action(cx)))
+      .when(enabled, (el) => focusable(el, t).cursor_pointer().hover((st) => st.bg(t.hover)).on_click((_e, cx) => action(cx)))
       .child(label);
     const label = (text) => div().text_size(UI.text.small).font_medium().text_color(t.muted).child(text);
     const sameBudget = rl.reason === "presupuesto" && opts && rl.agent === opts.from;
@@ -792,7 +792,7 @@ export default class BondAgents extends View {
       .text_size(12.5).font_semibold().border_1()
       .border_color(primary ? t.accent : t.border).bg(primary ? t.accent : t.surface).text_color(primary ? t.background : t.foreground)
       .when(!enabled, (el) => el.opacity(0.5))
-      .when(enabled, (el) => el.cursor_pointer().on_click((_e, cx) => action(cx)))
+      .when(enabled, (el) => focusable(el, t).cursor_pointer().on_click((_e, cx) => action(cx)))
       .child(text);
 
     return v_flex().id("bond-relaunch").track_focus(this.handle).on_key_down((e, cx) => this.key(e, cx))
@@ -921,7 +921,7 @@ export default class BondAgents extends View {
       .text_size(12.5).font_semibold().border_1()
       .border_color(primary ? t.accent : t.border).bg(primary ? t.accent : t.surface).text_color(primary ? t.background : t.foreground)
       .when(!enabled, (el) => el.opacity(0.5))
-      .when(enabled, (el) => el.cursor_pointer().on_click((_e, cx) => action(cx)))
+      .when(enabled, (el) => focusable(el, t).cursor_pointer().on_click((_e, cx) => action(cx)))
       .child(text);
     const length = loopText(this.ldText.value()).length;
     const ready = !ld.busy && !ld.loading;
@@ -989,16 +989,18 @@ export default class BondAgents extends View {
 
     return v_flex()
       .id("bond-agents")
+      .on_size_change(({ width }, cx) => { this.sidebarWidth = width; cx.notify(); })
       .size_full()
       .p(10)
       .gap(8)
       .bg(t.chrome)
       .text_color(t.foreground)
-      .overflow_y_scrollbar()
+      .min_h(0)
       .child(
-        h_flex()
+        h_flex().flex_none()
           .items_center()
           .justify_between()
+          .tooltip(pillText)
           .p(2)
           .child(
             div()
@@ -1012,7 +1014,7 @@ export default class BondAgents extends View {
             h_flex()
               .items_center()
               .gap(4)
-              .child(
+              .when(!(this.sidebarWidth < 212), (el) => el.child(
                 div()
                   .px(8)
                   .py(1)
@@ -1025,10 +1027,9 @@ export default class BondAgents extends View {
                   .font_semibold()
                   .text_color(pillActive ? (t.bond_indigo ?? t.accent) : t.dim)
                   .child(pillText)
-              )
+              ))
               .child(
-                div()
-                  .id("agents-close")
+                focusable(div().id("agents-close"), t).tooltip(tr("bond-agents.panel.hide"))
                   .w(24)
                   .h(22)
                   .rounded(UI.radius)
@@ -1043,6 +1044,7 @@ export default class BondAgents extends View {
               )
           )
       )
+      .child(v_flex().id("agents-scroll").flex_1().min_h(0).gap(8).overflow_y_scrollbar()
       .when(Boolean(this.loadError), (el) =>
         el.child(
           div()
@@ -1107,6 +1109,6 @@ export default class BondAgents extends View {
             .child(tr("bond-agents.panel.nothing"))
         )
       )
-      .children(sections.map((s) => this.renderSection(s, t)));
+      .children(sections.map((s) => this.renderSection(s, t))));
   }
 }

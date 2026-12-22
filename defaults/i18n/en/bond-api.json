@@ -1,4 +1,8 @@
 {
+  "connection": "Cannot reach the orchestrator. Check that it is running and try again.",
+  "access": "Check your credentials in Settings and reconnect.",
+  "retry": "The orchestrator could not complete the request. Try again.",
+  "invalid": "Check the input and try again.",
   "no_token": "no token in {path}: is the orchestrator running (bond-orchestrator start)?",
   "down": "{api} isn't answering",
   "bad_token": "the token in {path} isn't this orchestrator's (started with another --data-dir?)",
